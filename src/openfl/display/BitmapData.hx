@@ -1,40 +1,40 @@
 package openfl.display;
 
 #if !flash
+import openfl.Lib;
+import openfl.Vector;
 import openfl.display._internal.IBitmapDrawableType;
 import openfl.display._internal.PerlinNoise;
+import openfl.display3D.Context3D;
+import openfl.display3D.Context3DClearMask;
+import openfl.display3D.IndexBuffer3D;
+import openfl.display3D.VertexBuffer3D;
 import openfl.display3D._internal.GLFramebuffer;
 import openfl.display3D._internal.GLRenderbuffer;
 import openfl.display3D.textures.TextureBase;
-import openfl.display3D.Context3DClearMask;
-import openfl.display3D.Context3D;
-import openfl.display3D.IndexBuffer3D;
-import openfl.display3D.VertexBuffer3D;
 import openfl.errors.Error;
 import openfl.filters.BitmapFilter;
 import openfl.geom.ColorTransform;
 import openfl.geom.Matrix;
 import openfl.geom.Point;
 import openfl.geom.Rectangle;
-import openfl.utils._internal.Float32Array;
-import openfl.utils._internal.UInt8Array;
-import openfl.utils._internal.UInt16Array;
 import openfl.utils.ByteArray;
 import openfl.utils.Endian;
 import openfl.utils.Future;
 import openfl.utils.Object;
-import openfl.Lib;
-import openfl.Vector;
+import openfl.utils._internal.Float32Array;
+import openfl.utils._internal.UInt16Array;
+import openfl.utils._internal.UInt8Array;
 #if lime
 import lime._internal.graphics.ImageCanvasUtil; // TODO
 import lime.app.Application;
+import lime.graphics.Image;
+import lime.graphics.ImageBuffer;
+import lime.graphics.ImageChannel;
+import lime.graphics.RenderContext;
+import lime.graphics.cairo.Cairo;
 import lime.graphics.cairo.CairoImageSurface;
 import lime.graphics.cairo.CairoSurface;
-import lime.graphics.cairo.Cairo;
-import lime.graphics.Image;
-import lime.graphics.ImageChannel;
-import lime.graphics.ImageBuffer;
-import lime.graphics.RenderContext;
 import lime.math.ARGB;
 import lime.math.Vector2;
 #end
@@ -140,6 +140,7 @@ class BitmapData implements IBitmapDrawable
 	@:noCompletion private static var __textureInternalFormat:Int;
 	#if lime
 	@:noCompletion private static var __tempVector:Vector2 = new Vector2();
+	@:noCompletion private static var __fillRectRectangle:Rectangle = new Rectangle();
 	#end
 
 	/**
@@ -234,6 +235,7 @@ class BitmapData implements IBitmapDrawable
 	@:noCompletion private var __worldColorTransform:ColorTransform;
 	@:noCompletion private var __worldTransform:Matrix;
 	@:noCompletion private var __renderer:OpenGLRenderer;
+	@:noCompletion private var __asset:Bool;
 
 	/**
 		Creates a BitmapData object with a specified width and height. If you specify a value for
@@ -329,6 +331,7 @@ class BitmapData implements IBitmapDrawable
 		__worldTransform = new Matrix();
 		__worldColorTransform = new ColorTransform();
 		__renderable = true;
+		__asset = false;
 	}
 
 	/**
@@ -746,6 +749,32 @@ class BitmapData implements IBitmapDrawable
 	**/
 	public function dispose():Void
 	{
+		#if (js && html5)
+		// if this BitmapData was created with Assets.getBitmapData(), then
+		// don't destroy the underlying image buffer.
+		// on html5, images are loaded asynchronously, and cloning is too
+		// expensive, so Lime's asset manager reuses the same Image instance
+		// every time that you call Assets.getImage() with the same asset ID.
+		if (image != null && image.type == CANVAS && !__asset)
+		{
+			var canvas = image.buffer.__srcCanvas;
+			var context = image.buffer.__srcContext;
+
+			if (canvas != null)
+			{
+				canvas.width = 0;
+				canvas.height = 0;
+				canvas = null;
+			}
+
+			if (context != null)
+			{
+				context.clearRect(0, 0, 0, 0);
+				context = null;
+			}
+		}
+		#end
+
 		image = null;
 
 		width = 0;
@@ -802,8 +831,9 @@ class BitmapData implements IBitmapDrawable
 	}
 
 	/**
-		Draws the `source` display object onto the bitmap image, using
-		the OpenFL software renderer. You can specify `matrix`,
+		Draws the `source` display object onto the bitmap image. If the bitmap
+		image is readable, the OpenFL software renderer is used; otherwise,
+		the hardware renderer is used. You can specify `matrix`,
 		`colorTransform`, `blendMode`, and a destination
 		`clipRect` parameter to control how the rendering performs.
 		Optionally, you can specify whether the bitmap should be smoothed when
@@ -3209,10 +3239,24 @@ class BitmapData implements IBitmapDrawable
 
 			if (useScissor)
 			{
-				context.setScissorRectangle(rect);
+				var x = Math.floor(rect.x);
+				var y = Math.floor(rect.y);
+				var width = (rect.width > 0 ? Math.ceil(rect.right) - x : 0);
+				var height = (rect.height > 0 ? Math.ceil(rect.bottom) - y : 0);
+				#if !openfl_dpi_aware
+				if (context.__backBufferWantsBestResolution)
+				{
+					x = Math.floor(rect.x / context.__stage.window.scale);
+					y = Math.floor(rect.y / context.__stage.window.scale);
+					width = (rect.width > 0 ? Math.ceil(rect.right / context.__stage.window.scale) - x : 0);
+					height = (rect.height > 0 ? Math.ceil(rect.bottom / context.__stage.window.scale) - y : 0);
+				}
+				#end
+				__fillRectRectangle.setTo(x, y, width, height);
+				context.setScissorRectangle(__fillRectRectangle);
 			}
 
-			context.clear(color.r / 0xFF, color.g / 0xFF, color.b / 0xFF, transparent ? color.a / 0xFF : 1, 0, 0, Context3DClearMask.COLOR);
+			context.__clear(useScissor, color.r / 0xFF, color.g / 0xFF, color.b / 0xFF, transparent ? color.a / 0xFF : 1, 0, 0, Context3DClearMask.COLOR);
 
 			if (useScissor)
 			{
