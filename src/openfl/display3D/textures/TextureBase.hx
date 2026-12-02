@@ -47,7 +47,8 @@ class TextureBase extends EventDispatcher
 	@:noCompletion private var __glStencilRenderbuffer:GLRenderbuffer;
 	@:noCompletion private var __height:Int;
 	@:noCompletion private var __internalFormat:Int;
-	// private var __memoryUsage:Int;
+	@:noCompletion private var __levelMemory:Array<Int>;
+	@:noCompletion private var __memoryUsage:Int = 0;
 	@:noCompletion private var __optimizeForRenderToTexture:Bool;
 	// private var __outputTextureMemoryUsage:Bool = false;
 	@:noCompletion private var __samplerState:SamplerState;
@@ -68,78 +69,10 @@ class TextureBase extends EventDispatcher
 		__textureID = gl.createTexture();
 		__textureContext = __context.__context;
 
-		if (__supportsBGRA == null)
-		{
-			__textureInternalFormat = gl.RGBA;
-
-			var bgraExtension:Dynamic = null;
-			#if (!js || !html5)
-			bgraExtension = gl.getExtension("EXT_bgra");
-			if (bgraExtension == null) bgraExtension = gl.getExtension("EXT_texture_format_BGRA8888");
-			if (bgraExtension == null) bgraExtension = gl.getExtension("APPLE_texture_format_BGRA8888");
-			#end
-
-			if (bgraExtension != null)
-			{
-				__supportsBGRA = true;
-				__textureFormat = bgraExtension.BGRA_EXT;
-
-				#if (lime && !ios && !tvos)
-				if (context.__context.type == OPENGLES)
-				{
-					__textureInternalFormat = bgraExtension.BGRA_EXT;
-				}
-				#end
-			}
-			else
-			{
-				__supportsBGRA = false;
-				__textureFormat = gl.RGBA;
-			}
-
-			__compressedFormats = new Map();
-			__compressedFormatsAlpha = new Map();
-
-			#if (js && html5)
-			var dxtExtension = gl.getExtension("WEBGL_compressed_texture_s3tc");
-			var etc1Extension = gl.getExtension("WEBGL_compressed_texture_etc1");
-			// WEBGL_compressed_texture_pvrtc is not available on iOS Safari
-			var pvrtcExtension = gl.getExtension("WEBKIT_WEBGL_compressed_texture_pvrtc");
-			#else
-			var dxtExtension = gl.getExtension("EXT_texture_compression_s3tc");
-			var etc1Extension = gl.getExtension("OES_compressed_ETC1_RGB8_texture");
-			var pvrtcExtension = gl.getExtension("IMG_texture_compression_pvrtc");
-			#end
-
-			if (dxtExtension != null)
-			{
-				__compressedFormats[ATFGPUFormat.DXT] = dxtExtension.COMPRESSED_RGBA_S3TC_DXT1_EXT;
-				__compressedFormatsAlpha[ATFGPUFormat.DXT] = dxtExtension.COMPRESSED_RGBA_S3TC_DXT5_EXT;
-			}
-
-			if (etc1Extension != null)
-			{
-				#if (js && html5)
-				__compressedFormats[ATFGPUFormat.ETC1] = etc1Extension.COMPRESSED_RGB_ETC1_WEBGL;
-				__compressedFormatsAlpha[ATFGPUFormat.ETC1] = etc1Extension.COMPRESSED_RGB_ETC1_WEBGL;
-				#else
-				__compressedFormats[ATFGPUFormat.ETC1] = etc1Extension.ETC1_RGB8_OES;
-				__compressedFormatsAlpha[ATFGPUFormat.ETC1] = etc1Extension.ETC1_RGB8_OES;
-				#end
-			}
-
-			if (pvrtcExtension != null)
-			{
-				__compressedFormats[ATFGPUFormat.PVRTC] = pvrtcExtension.COMPRESSED_RGB_PVRTC_4BPPV1_IMG;
-				__compressedFormatsAlpha[ATFGPUFormat.PVRTC] = pvrtcExtension.COMPRESSED_RGBA_PVRTC_4BPPV1_IMG;
-			}
-		}
+		__initFormats(context);
 
 		__internalFormat = __textureInternalFormat;
 		__format = __textureFormat;
-
-		// __memoryUsage = 0;
-		// __compressedMemoryUsage = 0;
 	}
 
 	/**
@@ -179,6 +112,13 @@ class TextureBase extends EventDispatcher
 			gl.deleteRenderbuffer(__glStencilRenderbuffer);
 			__glStencilRenderbuffer = null;
 		}
+
+		if (__memoryUsage != 0)
+		{
+			__context.__changeMemoryUsage(-__memoryUsage);
+			__memoryUsage = 0;
+		}
+		__levelMemory = null;
 	}
 
 	@SuppressWarnings("checkstyle:Dynamic")
@@ -305,6 +245,93 @@ class TextureBase extends EventDispatcher
 		return __textureID;
 	}
 
+	@:noCompletion private static function __initFormats(context:Context3D):Void
+	{
+		if (__supportsBGRA != null) return;
+
+		var gl = context.gl;
+
+		__textureInternalFormat = gl.RGBA;
+
+		var bgraExtension:Dynamic = null;
+		#if (!js || !html5)
+		bgraExtension = gl.getExtension("EXT_bgra");
+		if (bgraExtension == null) bgraExtension = gl.getExtension("EXT_texture_format_BGRA8888");
+		if (bgraExtension == null) bgraExtension = gl.getExtension("APPLE_texture_format_BGRA8888");
+		#end
+
+		if (bgraExtension != null)
+		{
+			__supportsBGRA = true;
+			__textureFormat = bgraExtension.BGRA_EXT;
+
+			#if (lime && !ios && !tvos)
+			if (context.__context.type == OPENGLES)
+			{
+				__textureInternalFormat = bgraExtension.BGRA_EXT;
+			}
+			#end
+		}
+		else
+		{
+			__supportsBGRA = false;
+			__textureFormat = gl.RGBA;
+		}
+
+		__compressedFormats = new Map();
+		__compressedFormatsAlpha = new Map();
+
+		#if (js && html5)
+		var dxtExtension = gl.getExtension("WEBGL_compressed_texture_s3tc");
+		var etc1Extension = gl.getExtension("WEBGL_compressed_texture_etc1");
+		// WEBGL_compressed_texture_pvrtc is not available on iOS Safari
+		var pvrtcExtension = gl.getExtension("WEBKIT_WEBGL_compressed_texture_pvrtc");
+		#else
+		var dxtExtension = gl.getExtension("EXT_texture_compression_s3tc");
+		var etc1Extension = gl.getExtension("OES_compressed_ETC1_RGB8_texture");
+		var pvrtcExtension = gl.getExtension("IMG_texture_compression_pvrtc");
+		#end
+
+		if (dxtExtension != null)
+		{
+			__compressedFormats[ATFGPUFormat.DXT] = dxtExtension.COMPRESSED_RGBA_S3TC_DXT1_EXT;
+			__compressedFormatsAlpha[ATFGPUFormat.DXT] = dxtExtension.COMPRESSED_RGBA_S3TC_DXT5_EXT;
+		}
+
+		if (etc1Extension != null)
+		{
+			#if (js && html5)
+			__compressedFormats[ATFGPUFormat.ETC1] = etc1Extension.COMPRESSED_RGB_ETC1_WEBGL;
+			__compressedFormatsAlpha[ATFGPUFormat.ETC1] = etc1Extension.COMPRESSED_RGB_ETC1_WEBGL;
+			#else
+			__compressedFormats[ATFGPUFormat.ETC1] = etc1Extension.ETC1_RGB8_OES;
+			__compressedFormatsAlpha[ATFGPUFormat.ETC1] = etc1Extension.ETC1_RGB8_OES;
+			#end
+		}
+
+		if (pvrtcExtension != null)
+		{
+			__compressedFormats[ATFGPUFormat.PVRTC] = pvrtcExtension.COMPRESSED_RGB_PVRTC_4BPPV1_IMG;
+			__compressedFormatsAlpha[ATFGPUFormat.PVRTC] = pvrtcExtension.COMPRESSED_RGBA_PVRTC_4BPPV1_IMG;
+		}
+	}
+
+	/**
+		Records how many bytes a level of the texture holds now, for `Context3D.totalGPUMemory`.
+	**/
+	@:noCompletion private function __setLevelMemory(level:Int, bytes:Int, side:Int = 0):Void
+	{
+		if (__levelMemory == null) __levelMemory = [];
+
+		var index = side * 32 + level;
+		var previous = index < __levelMemory.length ? __levelMemory[index] : 0;
+		if (bytes == previous) return;
+
+		__levelMemory[index] = bytes;
+		__memoryUsage += bytes - previous;
+		__context.__changeMemoryUsage(bytes - previous);
+	}
+
 	@:noCompletion private function __setSamplerState(state:SamplerState):Bool
 	{
 		if (!state.equals(__samplerState))
@@ -427,6 +454,14 @@ class TextureBase extends EventDispatcher
 		__context.__bindGLTexture2D(null);
 	}
 	#end
+
+	// ATF's ETC1 blocks have no alpha channel, so compressed textures with alpha keep it in a
+	// separate texture on devices that use ETC1; shaders need an extra sampler for it there.
+	@:noCompletion private static function __usesSeparateAlphaTextures(context:Context3D):Bool
+	{
+		__initFormats(context);
+		return __compressedFormatsAlpha.exists(ATFGPUFormat.ETC1);
+	}
 }
 #else
 typedef TextureBase = flash.display3D.textures.TextureBase;

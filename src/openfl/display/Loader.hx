@@ -147,16 +147,7 @@ class Loader extends DisplayObjectContainer
 
 	@:noCompletion private static function __init__()
 	{
-		var loaders = [new BitmapDataLoader(), new ScriptLoader(), new AssetManifestLoader()];
-
-		if (__registeredLoaders == null)
-		{
-			__registeredLoaders = loaders;
-		}
-		else
-		{
-			__registeredLoaders = loaders.concat(__registeredLoaders);
-		}
+		#if openfljs inline #end Loader.__registerDefaultLoaders();
 	}
 
 	/**
@@ -215,6 +206,20 @@ class Loader extends DisplayObjectContainer
 		contentLoaderInfo = LoaderInfo.create(this);
 		uncaughtErrorEvents = contentLoaderInfo.uncaughtErrorEvents;
 		__unloaded = true;
+	}
+
+	@:noCompletion private static function __registerDefaultLoaders():Void
+	{
+		var loaders = [new BitmapDataLoader(), new ScriptLoader(), new AssetManifestLoader()];
+
+		if (__registeredLoaders == null)
+		{
+			__registeredLoaders = loaders;
+		}
+		else
+		{
+			__registeredLoaders = loaders.concat(__registeredLoaders);
+		}
 	}
 
 	public override function addChild(child:DisplayObject):DisplayObject
@@ -678,6 +683,11 @@ class Loader extends DisplayObjectContainer
 				__library = null;
 			}
 
+			if (content != null && content.__loaderInfo == contentLoaderInfo)
+			{
+				content.__loaderInfo = null;
+			}
+
 			content = null;
 			contentLoaderInfo.url = null;
 			contentLoaderInfo.contentType = null;
@@ -772,6 +782,7 @@ class Loader extends DisplayObjectContainer
 
 		this.content = content;
 		contentLoaderInfo.content = content;
+		content.__loaderInfo = contentLoaderInfo;
 
 		if (contentLoaderInfo.width == -1 || contentLoaderInfo.height == -1)
 		{

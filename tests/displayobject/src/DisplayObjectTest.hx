@@ -26,6 +26,7 @@ class DisplayObjectTest extends Test
 
 		sprite.graphics.beginFill(0xFF0000);
 		sprite.graphics.drawRect(0, 0, 100, 100);
+		sprite.graphics.endFill();
 
 		bounds = sprite.getBounds(sprite);
 		Assert.equals(0, bounds.x);
@@ -81,22 +82,117 @@ class DisplayObjectTest extends Test
 
 	public function test_getRect()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.getRect;
+		var bounds = sprite.getRect(sprite);
 
-		Assert.notNull(exists);
+		Assert.isTrue(bounds.isEmpty());
+
+		sprite.graphics.beginFill(0xFF0000);
+		sprite.graphics.drawRect(0, 0, 100, 100);
+		sprite.graphics.endFill();
+
+		bounds = sprite.getRect(sprite);
+		Assert.equals(0, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
+
+		sprite.x = 100;
+
+		bounds = sprite.getRect(sprite);
+		Assert.equals(0, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
+
+		var sprite2 = new Sprite();
+		sprite2.addChild(sprite);
+
+		bounds = sprite.getRect(sprite2);
+		Assert.equals(100, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
+
+		sprite.rotation = 90;
+
+		bounds = sprite.getRect(sprite2);
+		Assert.equals(0, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
+
+		bounds = sprite2.getRect(sprite2);
+		Assert.equals(0, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
+
+		sprite.x = 200;
+
+		bounds = sprite.getRect(sprite);
+		Assert.equals(0, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
+
+		bounds = sprite2.getRect(sprite);
+		Assert.equals(0, bounds.x);
+		Assert.equals(0, bounds.y);
+		Assert.equals(100, bounds.width);
+		Assert.equals(100, bounds.height);
 	}
 
 	public function test_globalToLocal()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.globalToLocal;
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0, 0, 150, 100);
+		sprite.graphics.endFill();
+		sprite.x = 10;
+		sprite.y = 5;
 
-		Assert.notNull(exists);
+		var global = new Point(50, 25);
+		var local = sprite.globalToLocal(global);
+
+		Assert.equals(40, local.x);
+		Assert.equals(20, local.y);
+
+		var container = new Sprite();
+		container.x = 15;
+		container.y = 5;
+		container.addChild(sprite);
+
+		var global = new Point(50, 25);
+		var local = sprite.globalToLocal(global);
+
+		Assert.equals(25, local.x);
+		Assert.equals(15, local.y);
+
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping globalToLocal stage test");
+			return;
+		}
+
+		Lib.current.addChild(container);
+
+		var global = new Point(50, 25);
+		var local = sprite.globalToLocal(global);
+
+		Assert.equals(25, local.x);
+		Assert.equals(15, local.y);
+
+		Lib.current.addChild(sprite);
+
+		var global = new Point(50, 25);
+		var local = sprite.globalToLocal(global);
+
+		Assert.equals(40, local.x);
+		Assert.equals(20, local.y);
+
+		Lib.current.removeChild(container);
+		Lib.current.removeChild(sprite);
 	}
 
 	public function test_hitTestObject()
@@ -121,12 +217,54 @@ class DisplayObjectTest extends Test
 
 	public function test_localToGlobal()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.localToGlobal;
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0, 0, 150, 100);
+		sprite.graphics.endFill();
+		sprite.x = 10;
+		sprite.y = 5;
 
-		Assert.notNull(exists);
+		var global = new Point(40, 20);
+		var local = sprite.localToGlobal(global);
+
+		Assert.equals(50, local.x);
+		Assert.equals(25, local.y);
+
+		var container = new Sprite();
+		container.x = 15;
+		container.y = 5;
+		container.addChild(sprite);
+
+		var global = new Point(25, 15);
+		var local = sprite.localToGlobal(global);
+
+		Assert.equals(50, local.x);
+		Assert.equals(25, local.y);
+
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping localToGlobal stage test");
+			return;
+		}
+
+		Lib.current.addChild(container);
+
+		var global = new Point(25, 15);
+		var local = sprite.localToGlobal(global);
+
+		Assert.equals(50, local.x);
+		Assert.equals(25, local.y);
+
+		Lib.current.addChild(sprite);
+
+		var global = new Point(40, 20);
+		var local = sprite.localToGlobal(global);
+
+		Assert.equals(50, local.x);
+		Assert.equals(25, local.y);
+
+		Lib.current.removeChild(container);
+		Lib.current.removeChild(sprite);
 	}
 
 	/*public function test_testRect () {
@@ -233,6 +371,26 @@ class DisplayObjectTest extends Test
 		#else
 		Assert.equals(0.0, object.alpha);
 		#end
+
+		var sprite = new Sprite();
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 1.0, 1.0);
+		sprite.graphics.endFill();
+
+		var container = new Sprite();
+		container.addChild(sprite);
+
+		var bitmapData = new BitmapData(1, 1);
+		bitmapData.draw(container);
+		Assert.equals(0xff0000, bitmapData.getPixel(0, 0));
+		bitmapData.dispose();
+
+		sprite.alpha = 0.0;
+
+		var bitmapData = new BitmapData(1, 1);
+		bitmapData.draw(container);
+		Assert.equals(0xffffff, bitmapData.getPixel(0, 0));
+		bitmapData.dispose();
 	}
 
 	public function test_blendMode()
@@ -314,32 +472,51 @@ class DisplayObjectTest extends Test
 
 	public function test_height()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.height;
+		Assert.equals(0.0, sprite.height);
 
-		Assert.notNull(exists);
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 1.0, 2.0);
+		sprite.graphics.endFill();
+		Assert.equals(2.0, sprite.height);
+
+		sprite.scaleY = 2.0;
+		Assert.equals(4.0, sprite.height);
+
+		sprite.graphics.clear();
+		Assert.equals(0.0, sprite.height);
+
+		sprite.graphics.beginFill(0xff0000);
+		// don't start from 0.0
+		sprite.graphics.drawRect(0.0, 1.0, 1.0, 2.0);
+		sprite.graphics.endFill();
+		Assert.equals(4.0, sprite.height); // scale is still 2.0
+
+		sprite.scaleY = 1.0;
+		Assert.equals(2.0, sprite.height);
+
+		sprite.scaleY = 0.0;
+		Assert.equals(0.0, sprite.height);
 	}
 
 	public function test_loaderInfo()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.loaderInfo;
+		Assert.isNull(sprite.loaderInfo);
 
-		Assert.isNull(exists);
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping loaderInfo stage test");
+			return;
+		}
 
-		// TODO: Isolate so integration is not needed
-
-		#if integration
 		openfl.Lib.current.addChild(sprite);
 
 		Assert.notNull(sprite.loaderInfo);
 
 		openfl.Lib.current.removeChild(sprite);
-		#end
+
+		Assert.isNull(sprite.loaderInfo);
 	}
 
 	public function test_mask()
@@ -359,33 +536,45 @@ class DisplayObjectTest extends Test
 		Assert.isNull(sprite1.mask);
 	}
 
-	#if !integration
-	@Ignored
-	#end
+	#if !flash
 	public function test_mouseX()
 	{
-		// TODO: Confirm functionality
-		// TODO: Isolate so integration is not needed
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping mouseX test");
+			return;
+		}
+
+		// even a sprite that isn't on stage, its mouse position is affected.
+		// an earlier test might have updated the mouse position, so reset it
+		// before checking the value.
+		openfl.Lib.current.stage.window.onMouseMove.dispatch(0.0, 0.0);
+		// ensure that pending mouse events are dispatched
+		openfl.Lib.current.stage.application.onUpdate.dispatch(0);
 
 		var sprite = new Sprite();
-		var exists = sprite.mouseX;
-
-		Assert.notNull(exists);
+		Assert.equals(0.0, sprite.mouseX);
 	}
 
-	#if !integration
-	@Ignored
-	#end
 	public function test_mouseY()
 	{
-		// TODO: Confirm functionality
-		// TODO: Isolate so integration is not needed
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping mouseY test");
+			return;
+		}
+
+		// even a sprite that isn't on stage, its mouse position is affected.
+		// an earlier test might have updated the mouse position, so reset it
+		// before checking the value.
+		openfl.Lib.current.stage.window.onMouseMove.dispatch(0.0, 0.0);
+		// ensure that pending mouse events are dispatched
+		openfl.Lib.current.stage.application.onUpdate.dispatch(0);
 
 		var sprite = new Sprite();
-		var exists = sprite.mouseY;
-
-		Assert.notNull(exists);
+		Assert.equals(0.0, sprite.mouseY);
 	}
+	#end
 
 	public function test_name()
 	{
@@ -396,6 +585,18 @@ class DisplayObjectTest extends Test
 		object.name = 'Test Name';
 
 		Assert.equals('Test Name', object.name);
+
+		var container = new Sprite();
+
+		Assert.isNull(container.getChildByName('Test Name'));
+
+		container.addChild(object);
+
+		Assert.equals(object, container.getChildByName('Test Name'));
+
+		container.removeChild(object);
+
+		Assert.isNull(container.getChildByName('Test Name'));
 	}
 
 	public function test_opaqueBackground()
@@ -411,21 +612,37 @@ class DisplayObjectTest extends Test
 	public function test_parent()
 	{
 		var sprite = new Sprite();
+		Assert.isNull(sprite.parent);
 
 		var sprite2 = new Sprite();
 		sprite2.addChild(sprite);
-
 		Assert.equals(sprite2, sprite.parent);
+
+		sprite2.removeChild(sprite);
+		Assert.isNull(sprite.parent);
 	}
 
 	public function test_root()
 	{
-		// TODO: Confirm functionality
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping root test");
+			return;
+		}
 
 		var sprite = new Sprite();
-		var exists = sprite.root;
+		Assert.isNull(sprite.root);
 
-		Assert.isNull(exists);
+		var sprite2 = new Sprite();
+		sprite2.addChild(sprite);
+		// needs to be on stage!
+		Assert.isNull(sprite.root);
+
+		Lib.current.addChild(sprite2);
+		Assert.equals(Lib.current, sprite.root);
+
+		sprite2.removeChild(sprite);
+		Assert.isNull(sprite.root);
 	}
 
 	public function test_rotation()
@@ -489,103 +706,355 @@ class DisplayObjectTest extends Test
 
 	public function test_scale9Grid()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.scale9Grid;
 
-		Assert.isNull(exists);
+		// top left
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// top center
+		sprite.graphics.beginFill(0x00ff00);
+		sprite.graphics.drawRect(2.0, 0.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// top right
+		sprite.graphics.beginFill(0x0000ff);
+		sprite.graphics.drawRect(4.0, 0.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// middle left
+		sprite.graphics.beginFill(0xff00ff);
+		sprite.graphics.drawRect(0.0, 2.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// middle center
+		sprite.graphics.beginFill(0xffff00);
+		sprite.graphics.drawRect(2.0, 2.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// middle right
+		sprite.graphics.beginFill(0x00ffff);
+		sprite.graphics.drawRect(4.0, 2.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// bottom left
+		sprite.graphics.beginFill(0x000000);
+		sprite.graphics.drawRect(0.0, 4.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// bottom center
+		sprite.graphics.beginFill(0xffffff);
+		sprite.graphics.drawRect(2.0, 4.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// bottom right
+		sprite.graphics.beginFill(0x888888);
+		sprite.graphics.drawRect(4.0, 4.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		sprite.scale9Grid = new Rectangle(2.0, 2.0, 2.0, 2.0);
+
+		sprite.width = 12.0;
+		sprite.height = 12.0;
+
+		var container = new Sprite();
+		container.addChild(sprite);
+
+		var bitmapData = new BitmapData(12, 12);
+		bitmapData.draw(container);
+
+		// top left
+		Assert.equals(0xff0000, bitmapData.getPixel(1, 1));
+
+		// top center
+		Assert.equals(0x00ff00, bitmapData.getPixel(2, 1));
+		Assert.equals(0x00ff00, bitmapData.getPixel(9, 1));
+
+		// top right
+		Assert.equals(0x0000ff, bitmapData.getPixel(10, 1));
+
+		// middle left
+		Assert.equals(0xff00ff, bitmapData.getPixel(1, 2));
+		Assert.equals(0xff00ff, bitmapData.getPixel(1, 9));
+
+		// middle center
+		Assert.equals(0xffff00, bitmapData.getPixel(2, 2));
+		Assert.equals(0xffff00, bitmapData.getPixel(9, 2));
+		Assert.equals(0xffff00, bitmapData.getPixel(2, 9));
+		Assert.equals(0xffff00, bitmapData.getPixel(9, 9));
+
+		// middle right
+		Assert.equals(0x00ffff, bitmapData.getPixel(10, 2));
+		Assert.equals(0x00ffff, bitmapData.getPixel(10, 9));
+
+		// bottom left
+		Assert.equals(0x000000, bitmapData.getPixel(1, 10));
+
+		// bottom center
+		Assert.equals(0xffffff, bitmapData.getPixel(2, 10));
+		Assert.equals(0xffffff, bitmapData.getPixel(9, 10));
+
+		// bottom right
+		Assert.equals(0x888888, bitmapData.getPixel(10, 10));
+
+		bitmapData.dispose();
 	}
 
 	public function test_scaleX()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.scaleX;
+		Assert.equals(1.0, sprite.scaleX);
 
-		Assert.notNull(exists);
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 2.0, 1.0);
+		sprite.graphics.endFill();
+		// scale doesn't change when drawing
+		Assert.equals(1.0, sprite.scaleX);
+
+		sprite.width = 4.0;
+		Assert.equals(2.0, sprite.scaleX);
+
+		sprite.width = 2.0;
+		Assert.equals(1.0, sprite.scaleX);
+
+		sprite.height = 10000.0;
+		Assert.equals(1.0, sprite.scaleX);
+
+		sprite.scaleY = 0.0;
+		Assert.equals(1.0, sprite.scaleX);
+
+		sprite.width = 0.0;
+		Assert.equals(0.0, sprite.scaleX);
 	}
 
 	public function test_scaleY()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.scaleY;
+		Assert.equals(1.0, sprite.scaleY);
 
-		Assert.notNull(exists);
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 1.0, 2.0);
+		sprite.graphics.endFill();
+		// scale doesn't change when drawing
+		Assert.equals(1.0, sprite.scaleY);
+
+		sprite.height = 4.0;
+		Assert.equals(2.0, sprite.scaleY);
+
+		sprite.height = 2.0;
+		Assert.equals(1.0, sprite.scaleY);
+
+		sprite.width = 10000.0;
+		Assert.equals(1.0, sprite.scaleY);
+
+		sprite.scaleX = 0.0;
+		Assert.equals(1.0, sprite.scaleY);
+
+		sprite.height = 0.0;
+		Assert.equals(0.0, sprite.scaleY);
 	}
 
 	public function test_scrollRect()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		sprite.scrollRect = new Rectangle(0, 0, 100, 100);
-		var exists = sprite.scrollRect;
 
-		Assert.notNull(exists);
+		// top left
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// top right
+		sprite.graphics.beginFill(0x0000ff);
+		sprite.graphics.drawRect(2.0, 0.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// bottom left
+		sprite.graphics.beginFill(0x00ff00);
+		sprite.graphics.drawRect(0.0, 2.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		// bottom right
+		sprite.graphics.beginFill(0xff00ff);
+		sprite.graphics.drawRect(2.0, 2.0, 2.0, 2.0);
+		sprite.graphics.endFill();
+
+		Assert.equals(4.0, sprite.width);
+		Assert.equals(4.0, sprite.height);
+
+		sprite.scrollRect = new Rectangle(0.0, 0.0, 3.0, 2.0);
+
+		var bitmapData = new BitmapData(4, 4);
+		bitmapData.draw(sprite);
+
+		Assert.equals(0xff0000, bitmapData.getPixel(0, 0));
+		Assert.equals(0xff0000, bitmapData.getPixel(1, 0));
+		Assert.equals(0x0000ff, bitmapData.getPixel(2, 0));
+		Assert.equals(0xffffff, bitmapData.getPixel(3, 0));
+		Assert.equals(0xff0000, bitmapData.getPixel(0, 0));
+		Assert.equals(0xff0000, bitmapData.getPixel(0, 1));
+		Assert.equals(0xffffff, bitmapData.getPixel(0, 2));
+
+		bitmapData.dispose();
+
+		sprite.scrollRect = new Rectangle(2.0, 2.0, 3.0, 2.0);
+
+		var bitmapData = new BitmapData(4, 4);
+		bitmapData.draw(sprite);
+
+		Assert.equals(0xff00ff, bitmapData.getPixel(0, 0));
+		Assert.equals(0xff00ff, bitmapData.getPixel(1, 0));
+		Assert.equals(0xffffff, bitmapData.getPixel(2, 0));
+		Assert.equals(0xffffff, bitmapData.getPixel(3, 0));
+		Assert.equals(0xff00ff, bitmapData.getPixel(0, 0));
+		Assert.equals(0xff00ff, bitmapData.getPixel(0, 1));
+		Assert.equals(0xffffff, bitmapData.getPixel(0, 2));
+
+		bitmapData.dispose();
 	}
 
 	public function test_stage()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.stage;
+		Assert.isNull(sprite.stage);
 
-		Assert.isNull(exists);
+		if (openfl.Lib.current == null || openfl.Lib.current.stage == null)
+		{
+			Assert.pass("Skipping stage test");
+			return;
+		}
+
+		Lib.current.addChild(sprite);
+		Assert.equals(Lib.current.stage, sprite.stage);
+		Lib.current.removeChild(sprite);
+		Assert.isNull(sprite.stage);
 	}
 
 	public function test_transform()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.transform;
+		Assert.notNull(sprite.transform);
+		Assert.notNull(sprite.transform.matrix);
+		Assert.equals(1.0, sprite.transform.matrix.a);
+		Assert.equals(0.0, sprite.transform.matrix.b);
+		Assert.equals(0.0, sprite.transform.matrix.c);
+		Assert.equals(1.0, sprite.transform.matrix.d);
+		Assert.equals(0.0, sprite.transform.matrix.tx);
+		Assert.equals(0.0, sprite.transform.matrix.ty);
 
-		Assert.notNull(exists);
+		sprite.scaleX = 1.0;
+		sprite.scaleY = 1.0;
+		sprite.rotation = 0.0;
+		sprite.x = 10.0;
+		sprite.y = 15.0;
+		Assert.equals(1.0, sprite.transform.matrix.a);
+		Assert.equals(0.0, sprite.transform.matrix.b);
+		Assert.equals(0.0, sprite.transform.matrix.c);
+		Assert.equals(1.0, sprite.transform.matrix.d);
+		Assert.equals(10.0, sprite.transform.matrix.tx);
+		Assert.equals(15.0, sprite.transform.matrix.ty);
+
+		sprite.scaleX = 2.0;
+		sprite.scaleY = 0.5;
+		sprite.rotation = 0.0;
+		sprite.x = 0.0;
+		sprite.y = 0.0;
+		Assert.equals(2.0, sprite.transform.matrix.a);
+		Assert.equals(0.0, sprite.transform.matrix.b);
+		Assert.equals(0.0, sprite.transform.matrix.c);
+		Assert.equals(0.5, sprite.transform.matrix.d);
+		Assert.equals(0.0, sprite.transform.matrix.tx);
+		Assert.equals(0.0, sprite.transform.matrix.ty);
+
+		sprite.scaleX = 1.0;
+		sprite.scaleY = 1.0;
+		sprite.rotation = 90.0;
+		sprite.x = 0.0;
+		sprite.y = 0.0;
+		// Assert.equals(0.0, sprite.transform.matrix.a);
+		Assert.isTrue(sprite.transform.matrix.a < 0.00001);
+		Assert.equals(1.0, sprite.transform.matrix.b);
+		Assert.equals(-1.0, sprite.transform.matrix.c);
+		// Assert.equals(0.0, sprite.transform.matrix.d);
+		Assert.isTrue(sprite.transform.matrix.d < 0.00001);
+		Assert.equals(0.0, sprite.transform.matrix.tx);
+		Assert.equals(0.0, sprite.transform.matrix.ty);
+
+		sprite.transform.matrix = new Matrix(0.0, 2.0, -2.0, 0.0, 10.0, 15.0);
+		Assert.equals(2.0, sprite.scaleX);
+		Assert.equals(2.0, sprite.scaleY);
+		Assert.equals(90.0, sprite.rotation);
+		Assert.equals(10.0, sprite.x);
+		Assert.equals(15.0, sprite.y);
 	}
 
 	public function test_visible()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.visible;
+		Assert.isTrue(sprite.visible);
 
-		Assert.notNull(exists);
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 1.0, 1.0);
+		sprite.graphics.endFill();
+		Assert.isTrue(sprite.visible);
+
+		var container = new Sprite();
+		container.addChild(sprite);
+
+		var bitmapData = new BitmapData(1, 1);
+		bitmapData.draw(container);
+		Assert.equals(0xff0000, bitmapData.getPixel(0, 0));
+		bitmapData.dispose();
+
+		sprite.visible = false;
+
+		Assert.isFalse(sprite.visible);
+
+		var bitmapData = new BitmapData(1, 1);
+		bitmapData.draw(container);
+		Assert.equals(0xffffff, bitmapData.getPixel(0, 0));
+		bitmapData.dispose();
 	}
 
 	public function test_width()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.width;
+		Assert.equals(0.0, sprite.width);
 
-		Assert.notNull(exists);
+		sprite.graphics.beginFill(0xff0000);
+		sprite.graphics.drawRect(0.0, 0.0, 2.0, 1.0);
+		sprite.graphics.endFill();
+		Assert.equals(2.0, sprite.width);
+
+		sprite.scaleX = 2.0;
+		Assert.equals(4.0, sprite.width);
+
+		sprite.graphics.clear();
+		Assert.equals(0.0, sprite.width);
+
+		sprite.graphics.beginFill(0xff0000);
+		// don't start from 0.0
+		sprite.graphics.drawRect(1.0, 0.0, 2.0, 1.0);
+		sprite.graphics.endFill();
+		Assert.equals(4.0, sprite.width); // scale is still 2.0
+
+		sprite.scaleX = 1.0;
+		Assert.equals(2.0, sprite.width);
+
+		sprite.scaleX = 0.0;
+		Assert.equals(0.0, sprite.width);
 	}
 
 	public function test_x()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.x;
-
-		Assert.notNull(exists);
+		Assert.equals(0.0, sprite.x);
 	}
 
 	public function test_y()
 	{
-		// TODO: Confirm functionality
-
 		var sprite = new Sprite();
-		var exists = sprite.y;
-
-		Assert.notNull(exists);
+		Assert.equals(0.0, sprite.y);
 	}
 
 	// public function test_z() {}

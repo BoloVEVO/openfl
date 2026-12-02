@@ -71,8 +71,8 @@ typedef Element = Dynamic;
 	The Stage object is not globally accessible. You need to access it
 	through the `stage` property of a DisplayObject instance.
 
-	The Stage class has several ancestor classes  -  DisplayObjectContainer,
-	InteractiveObject, DisplayObject, and EventDispatcher  -  from which it
+	The Stage class has several ancestor classes — DisplayObjectContainer,
+	InteractiveObject, DisplayObject, and EventDispatcher — from which it
 	inherits properties and methods. Many of these properties and methods are
 	either inapplicable to Stage objects, or require security checks when
 	called on a Stage object. The properties and methods that require security
@@ -1129,7 +1129,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		softKeyboardRect = new Rectangle();
 		stageFocusRect = true;
 
-		#if mac
+		#if (mac || ios || tvos)
 		__macKeyboard = true;
 		#elseif (js && html5)
 		__macKeyboard = untyped #if haxe4 js.Syntax.code #else __js__ #end ("/AppleWebKit/.test (navigator.userAgent) && /Mobile\\/\\w+/.test (navigator.userAgent) || /Mac/.test (navigator.platform)");
@@ -1378,11 +1378,13 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			case OPENGL, OPENGLES, WEBGL:
 				#if (!disable_cffi && (!html5 || !canvas))
 				context3D = new Context3D(this);
-				/*#if openfl_dpi_aware
-					context3D.configureBackBuffer(windowWidth, windowHeight, 0, true, true, true);
-					#else */
-				context3D.configureBackBuffer(stageWidth, stageHeight, 0, true, true, true);
-				// #end
+				#if openfl_dpi_aware
+				context3D.configureBackBuffer(windowWidth, windowHeight, 0, true, true, true);
+				#else
+				var unscaledWindowWidth = Std.int(window.width);
+				var unscaledWindowHeight = Std.int(window.height);
+				context3D.configureBackBuffer(unscaledWindowWidth, unscaledWindowHeight, 0, true, true, true);
+				#end
 				context3D.present();
 				__renderer = new OpenGLRenderer(context3D);
 				#end
@@ -1408,13 +1410,13 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		if (__renderer != null)
 		{
 			__renderer.__allowSmoothing = (quality != LOW);
-			__renderer.__pixelRatio = #if openfl_disable_hdpi 1 #else window.scale #end;
-			__renderer.__worldTransform = __displayMatrix;
-			__renderer.__stage = this;
-
 			#if (js && html5 && dom && !openfl_disable_hdpi)
 			__renderer.__pixelRatio = Browser.window.devicePixelRatio;
+			#else
+			__renderer.__pixelRatio = #if openfl_disable_hdpi 1 #else window.scale #end;
 			#end
+			__renderer.__worldTransform = __displayMatrix;
+			__renderer.__stage = this;
 
 			__renderer.__resize(windowWidth, windowHeight);
 		}
@@ -1502,13 +1504,23 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 					event.eventPhase = EventPhase.CAPTURING_PHASE;
 					event.target = stack[stack.length - 1];
 
-					for (i in 0...length - 1)
+					if (event.target == this)
 					{
-						stack[i].__dispatch(event);
-
-						if (event.__isCanceled)
+						// special case: even when the stage is the target, it
+						// dispatches for both CAPTURING_PHASE and AT_TARGET.
+						target = cast event.target;
+						target.__dispatch(event);
+					}
+					else
+					{
+						for (i in 0...length - 1)
 						{
-							return;
+							stack[i].__dispatch(event);
+
+							if (event.__isCanceled)
+							{
+								return;
+							}
 						}
 					}
 
@@ -1687,10 +1699,8 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 
 		if (!event.__preventDefault)
 		{
-			// #if mobile
 			Log.println(CallStack.toString(CallStack.exceptionStack()));
 			Log.println(Std.string(e));
-			// #end
 
 			#if (cpp && !cppia)
 			untyped __cpp__("throw e");
@@ -3162,38 +3172,10 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			}
 		}
 
+		var newMouseOverTarget:InteractiveObject = null;
 		if (target != __mouseOverTarget)
 		{
-			if (target != null)
-			{
-				var event:MouseEvent = null;
-
-				#if openfl_pool_events
-				event = MouseEvent.__pool.get();
-				event.type = MouseEvent.MOUSE_OVER;
-				event.stageX = __mouseX;
-				event.stageY = __mouseY;
-				var local = target.__globalToLocal(targetPoint, localPoint);
-				event.localX = local.x;
-				event.localY = local.y;
-				event.target = target;
-				event.clickCount = 0;
-				#else
-				event = MouseEvent.__create(MouseEvent.MOUSE_OVER, button, 0, __mouseX, __mouseY, target.__globalToLocal(targetPoint, localPoint), cast target);
-				#end
-
-				__dispatchStack(event, stack);
-
-				if (event.__updateAfterEventFlag)
-				{
-					__renderAfterEvent();
-				}
-
-				#if openfl_pool_events
-				MouseEvent.__pool.release(event);
-				#end
-			}
-
+			newMouseOverTarget = target;
 			__mouseOverTarget = target;
 			__mouseOutStack = stack;
 		}
@@ -3242,13 +3224,45 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			}
 		}
 
+		if (newMouseOverTarget != null)
+		{
+			var event:MouseEvent = null;
+
+			#if openfl_pool_events
+			event = MouseEvent.__pool.get();
+			// MOUSE_OVER should be dispatched after ROLL_OVER
+			event.type = MouseEvent.MOUSE_OVER;
+			event.stageX = __mouseX;
+			event.stageY = __mouseY;
+			var local = newMouseOverTarget.__globalToLocal(targetPoint, localPoint);
+			event.localX = local.x;
+			event.localY = local.y;
+			event.target = newMouseOverTarget;
+			event.clickCount = 0;
+			#else
+			event = MouseEvent.__create(MouseEvent.MOUSE_OVER, button, 0, __mouseX, __mouseY, newMouseOverTarget.__globalToLocal(targetPoint, localPoint),
+				cast newMouseOverTarget);
+			#end
+
+			__dispatchStack(event, stack);
+
+			if (event.__updateAfterEventFlag)
+			{
+				__renderAfterEvent();
+			}
+
+			#if openfl_pool_events
+			MouseEvent.__pool.release(event);
+			#end
+		}
+
 		if (__dragObject != null)
 		{
 			__drag(targetPoint);
 
 			var dropTarget:DisplayObject = null;
 
-			if (__mouseOverTarget == __dragObject)
+			if (__dragObject.contains(__mouseOverTarget))
 			{
 				var cacheMouseEnabled = __dragObject.mouseEnabled;
 				var cacheMouseChildren = __dragObject.mouseChildren;
@@ -3548,6 +3562,13 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		var visibleY = 0.0;
 		switch (align)
 		{
+			case null:
+				// it is undocumented, but it is possible to align the stage in
+				// Flash to the center both horizontally and vertically by
+				// setting stage.align to an invalid value, such as an empty
+				// string ("")
+				visibleX = Math.round((__logicalWidth - visibleWidth) / 2);
+				visibleY = Math.round((__logicalHeight - visibleHeight) / 2);
 			case BOTTOM_RIGHT:
 				visibleX = Math.round(__logicalWidth - visibleWidth);
 				visibleY = Math.round(__logicalHeight - visibleHeight);
@@ -3655,7 +3676,9 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			#if openfl_dpi_aware
 			context3D.configureBackBuffer(windowWidth, windowHeight, 0, true, true, true);
 			#else
-			context3D.configureBackBuffer(stageWidth, stageHeight, 0, true, true, true);
+			var unscaledWindowWidth = Std.int(window.width);
+			var unscaledWindowHeight = Std.int(window.height);
+			context3D.configureBackBuffer(unscaledWindowWidth, unscaledWindowHeight, 0, true, true, true);
 			#end
 		}
 
@@ -3666,6 +3689,11 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 
 		if (__renderer != null)
 		{
+			#if (js && html5 && dom && !openfl_disable_hdpi)
+			__renderer.__pixelRatio = Browser.window.devicePixelRatio;
+			#else
+			__renderer.__pixelRatio = #if openfl_disable_hdpi 1 #else window.scale #end;
+			#end
 			__renderer.__resize(windowWidth, windowHeight);
 		}
 
@@ -3818,13 +3846,10 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 
 				if (updateChildren)
 				{
-					// #if dom
 					if (DisplayObject.__supportDOM)
 					{
 						__wasDirty = true;
 					}
-
-					// #end
 
 					// __dirty = false;
 				}

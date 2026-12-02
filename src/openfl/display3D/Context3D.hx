@@ -255,11 +255,10 @@ import lime.math.Vector2;
 	@:noCompletion private static var __glDepthStencil:Int = -1;
 	@:noCompletion private static var __glMaxTextureMaxAnisotropy:Int = -1;
 	@:noCompletion private static var __glMaxViewportDims:Int = -1;
-	@:noCompletion private static var __glMemoryCurrentAvailable:Int = -1;
-	@:noCompletion private static var __glMemoryTotalAvailable:Int = -1;
 	@:noCompletion private static var __glTextureMaxAnisotropy:Int = -1;
 
 	@:noCompletion private var gl:#if lime WebGLRenderContext #else Dynamic #end;
+	@:noCompletion private var __backBufferPixelRatio:Float;
 	@:noCompletion private var __backBufferAntiAlias:Int;
 	@:noCompletion private var __backBufferTexture:RectangleTexture;
 	@:noCompletion private var __backBufferWantsBestResolution:Bool;
@@ -271,6 +270,7 @@ import lime.math.Vector2;
 	@:noCompletion private var __enableErrorChecking:Bool;
 	@:noCompletion private var __fragmentConstants:Float32Array;
 	@:noCompletion private var __frontBufferTexture:RectangleTexture;
+	@:noCompletion private var __memoryUsage:Float = 0;
 	@:noCompletion private var __positionScale:Float32Array; // TODO: Better approach?
 	@:noCompletion private var __present:Bool;
 	@:noCompletion private var __programs:Map<String, Program3D>;
@@ -289,6 +289,7 @@ import lime.math.Vector2;
 		__stage = stage;
 		__contextState = contextState;
 		__stage3D = stage3D;
+		__backBufferPixelRatio = 0;
 
 		__context = stage.window.context;
 		#if (js && html5 && dom)
@@ -375,15 +376,6 @@ import lime.math.Vector2;
 			#end
 		}
 
-		if (__glMemoryTotalAvailable == -1)
-		{
-			var extension = gl.getExtension("NVX_gpu_memory_info");
-			if (extension != null)
-			{
-				__glMemoryTotalAvailable = extension.GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX;
-				__glMemoryCurrentAvailable = extension.GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX;
-			}
-		}
 		#end
 
 		if (__driverInfo == null)
@@ -593,11 +585,12 @@ import lime.math.Vector2;
 	public function configureBackBuffer(width:Int, height:Int, antiAlias:Int, enableDepthAndStencil:Bool = true, wantsBestResolution:Bool = false,
 			wantsBestResolutionOnBrowserZoom:Bool = false):Void
 	{
+		var pixelRatio = __stage.window.scale;
 		#if !openfl_dpi_aware
 		if (wantsBestResolution)
 		{
-			width = Std.int(width * __stage.window.scale);
-			height = Std.int(height * __stage.window.scale);
+			width = Std.int(width * pixelRatio);
+			height = Std.int(height * pixelRatio);
 		}
 		#end
 
@@ -606,6 +599,7 @@ import lime.math.Vector2;
 			backBufferWidth = width;
 			backBufferHeight = height;
 
+			__backBufferPixelRatio = pixelRatio;
 			__backBufferAntiAlias = antiAlias;
 			__state.backBufferEnableDepthAndStencil = enableDepthAndStencil;
 			__backBufferWantsBestResolution = wantsBestResolution;
@@ -613,7 +607,7 @@ import lime.math.Vector2;
 		}
 		else
 		{
-			if (__backBufferTexture == null || backBufferWidth != width || backBufferHeight != height)
+			if (__backBufferTexture == null || backBufferWidth != width || backBufferHeight != height || __backBufferPixelRatio != pixelRatio)
 			{
 				if (__backBufferTexture != null) __backBufferTexture.dispose();
 				if (__frontBufferTexture != null) __frontBufferTexture.dispose();
@@ -630,8 +624,8 @@ import lime.math.Vector2;
 				var scaledWidth = width;
 				var scaledHeight = height;
 				#else
-				var scaledWidth = wantsBestResolution ? width : Std.int(width * __stage.window.scale);
-				var scaledHeight = wantsBestResolution ? height : Std.int(height * __stage.window.scale);
+				var scaledWidth = wantsBestResolution ? width : Std.int(width * pixelRatio);
+				var scaledHeight = wantsBestResolution ? height : Std.int(height * pixelRatio);
 				#end
 				var vertexData = new Vector<Float>([
 					scaledWidth,
@@ -671,6 +665,7 @@ import lime.math.Vector2;
 			backBufferWidth = width;
 			backBufferHeight = height;
 
+			__backBufferPixelRatio = pixelRatio;
 			__backBufferAntiAlias = antiAlias;
 			__state.backBufferEnableDepthAndStencil = enableDepthAndStencil;
 			__backBufferWantsBestResolution = wantsBestResolution;
@@ -1426,13 +1421,18 @@ import lime.math.Vector2;
 		{
 			for (i in 0...program.__samplerStates.length)
 			{
+				var programSamplerState = program.__samplerStates[i];
+				if (programSamplerState == null)
+				{
+					continue;
+				}
 				if (__state.samplerStates[i] == null)
 				{
-					__state.samplerStates[i] = program.__samplerStates[i].clone();
+					__state.samplerStates[i] = programSamplerState.clone();
 				}
 				else
 				{
-					__state.samplerStates[i].copyFrom(program.__samplerStates[i]);
+					__state.samplerStates[i].copyFrom(programSamplerState);
 				}
 			}
 		}
@@ -2011,6 +2011,11 @@ import lime.math.Vector2;
 		// }
 	}
 
+	@:noCompletion private function __changeMemoryUsage(delta:Int):Void
+	{
+		__memoryUsage += delta;
+	}
+
 	@:noCompletion private function __dispose():Void
 	{
 		driverInfo += " (Disposed)";
@@ -2407,9 +2412,21 @@ import lime.math.Vector2;
 				__bindGLTexture2D(null);
 			}
 
-			if (__state.program != null && __state.program.__format == AGAL && samplerState.textureAlpha)
+			sampler++;
+		}
+
+		// separate alpha textures (for ETC1) are bound last, to the units after the program's
+		// samplers, so that binding the textures above never replaces them
+		if (__state.program != null && __state.program.__format == AGAL)
+		{
+			for (i in 0...__state.textures.length)
 			{
-				gl.activeTexture(gl.TEXTURE0 + sampler + 4);
+				var alphaSampler = __state.program.__agalAlphaSamplers[i];
+				if (alphaSampler == null || !__state.samplerStates[i].textureAlpha) continue;
+
+				texture = __state.textures[i];
+				samplerState = __state.samplerStates[i];
+				gl.activeTexture(gl.TEXTURE0 + alphaSampler.regIndex);
 
 				if (texture != null && texture.__alphaTexture != null)
 				{
@@ -2423,7 +2440,7 @@ import lime.math.Vector2;
 					}
 
 					texture.__alphaTexture.__setSamplerState(samplerState);
-					gl.uniform1i(__state.program.__agalAlphaSamplerEnabled[sampler].location, 1);
+					gl.uniform1i(__state.program.__agalAlphaSamplerEnabled[i].location, 1);
 
 					#if (desktop && !html5)
 					// TODO: Cache?
@@ -2433,14 +2450,12 @@ import lime.math.Vector2;
 				else
 				{
 					__bindGLTexture2D(null);
-					if (__state.program.__agalAlphaSamplerEnabled[sampler] != null)
+					if (__state.program.__agalAlphaSamplerEnabled[i] != null)
 					{
-						gl.uniform1i(__state.program.__agalAlphaSamplerEnabled[sampler].location, 0);
+						gl.uniform1i(__state.program.__agalAlphaSamplerEnabled[i].location, 0);
 					}
 				}
 			}
-
-			sampler++;
 		}
 	}
 
@@ -2731,18 +2746,8 @@ import lime.math.Vector2;
 
 	@:noCompletion private function get_totalGPUMemory():Int
 	{
-		if (__glMemoryCurrentAvailable != -1)
-		{
-			// TODO: Return amount used by this application only
-			var current = gl.getParameter(__glMemoryCurrentAvailable);
-			var total = gl.getParameter(__glMemoryTotalAvailable);
-
-			if (total > 0)
-			{
-				return (total - current) * 1024;
-			}
-		}
-		return 0;
+		// Bytes are counted in a Float, so that more than 2 GiB reads as the largest Int instead of wrapping
+		return __memoryUsage < 0x7FFFFFFF ? Std.int(__memoryUsage) : 0x7FFFFFFF;
 	}
 }
 #else

@@ -156,8 +156,6 @@ class BitmapData implements IBitmapDrawable
 	@SuppressWarnings("checkstyle:Dynamic")
 	public var image(default, null):#if lime Image #else Dynamic #end;
 
-	// #if !flash_doc_gen
-
 	/**
 		Defines whether the bitmap image is readable. Hardware-only bitmap images
 		do not support `getPixels`, `setPixels` and other
@@ -173,8 +171,6 @@ class BitmapData implements IBitmapDrawable
 		will need to be recreated if the current hardware rendering context is lost.
 	**/
 	@:beta public var readable(default, null):Bool;
-
-	// #end
 
 	/**
 		The rectangle that defines the size and location of the bitmap image. The
@@ -928,8 +924,30 @@ class BitmapData implements IBitmapDrawable
 
 		var transform = Matrix.__pool.get();
 
-		transform.copyFrom(source.__renderTransform);
-		transform.invert();
+		// a clipping layer of the parent's timeline belongs to the parent, which is not drawn: in Flash
+		// it is not the source's mask, and is not applied (a mask set on the source is)
+		var clippingLayer:DisplayObject = null;
+
+		if (sourceAsDisplayObject != null)
+		{
+			if (sourceAsDisplayObject.__hasClippingLayer)
+			{
+				clippingLayer = sourceAsDisplayObject.__mask;
+				sourceAsDisplayObject.__mask = null;
+			}
+
+			// As in Flash, draw a display object in its own space: from an identity transform, its
+			// children relative to it, rather than through the inverse of its render transform. That
+			// product does not cancel exactly, and moved anti-aliased edges with the object's position.
+			// The identity keeps what is part of the content: a scrollRect, a text field's text offset.
+			__updateTransformsInOwnSpace(sourceAsDisplayObject);
+			transform.identity();
+		}
+		else
+		{
+			transform.copyFrom(source.__renderTransform);
+			transform.invert();
+		}
 
 		if (matrix != null)
 		{
@@ -1002,7 +1020,15 @@ class BitmapData implements IBitmapDrawable
 				var bounds = Rectangle.__pool.get();
 				var boundsMatrix = Matrix.__pool.get();
 
-				source.__getBounds(bounds, boundsMatrix);
+				if (source.__drawableType == BITMAP_DATA)
+				{
+					source.__getBounds(bounds, boundsMatrix);
+				}
+				else
+				{
+					// all that is drawn, a stroke past the bounds included
+					(cast source : DisplayObject).__getRenderBounds(bounds, boundsMatrix);
+				}
 
 				var width:Int = Math.ceil(bounds.width);
 				var height:Int = Math.ceil(bounds.height);
@@ -1061,9 +1087,40 @@ class BitmapData implements IBitmapDrawable
 
 		Matrix.__pool.release(transform);
 
+		if (sourceAsDisplayObject != null)
+		{
+			// back to its clipping layer and the transforms of its place in the display list
+			if (clippingLayer != null)
+			{
+				sourceAsDisplayObject.__mask = clippingLayer;
+			}
+			sourceAsDisplayObject.__update(false, true);
+		}
+
 		if (sourceAsDisplayObject != null && !wasVisible)
 		{
 			sourceAsDisplayObject.visible = false;
+		}
+	}
+
+	@:noCompletion private static function __updateTransformsInOwnSpace(displayObject:DisplayObject):Void
+	{
+		var identity = Matrix.__pool.get();
+		identity.identity();
+		displayObject.__updateTransforms(identity);
+		Matrix.__pool.release(identity);
+
+		// its own scale does not apply either, so a source scaled to 0 is drawn
+		var renderParent = displayObject.__renderParent != null ? displayObject.__renderParent : displayObject.parent;
+		if (displayObject.__isMask && renderParent == null) renderParent = displayObject.__maskTarget;
+		displayObject.__renderable = (displayObject.__visible && !displayObject.__isMask && (renderParent == null || !renderParent.__isMask));
+
+		if (displayObject.__children != null)
+		{
+			for (child in displayObject.__children)
+			{
+				child.__update(false, true);
+			}
 		}
 	}
 
@@ -2410,12 +2467,10 @@ class BitmapData implements IBitmapDrawable
 	{
 		if (!readable) return false;
 
-		// #if !openfljs
 		if ((secondObject is Bitmap))
 		{
 			secondObject = cast(secondObject, Bitmap).__bitmapData;
 		}
-		// #end
 
 		if ((secondObject is Point))
 		{
@@ -2428,7 +2483,7 @@ class BitmapData implements IBitmapDrawable
 			{
 				var pixel = getPixel32(x, y);
 
-				if ((pixel >> 24) & 0xFF > firstAlphaThreshold)
+				if ((pixel >> 24) & 0xFF >= firstAlphaThreshold)
 				{
 					return true;
 				}
@@ -2492,7 +2547,7 @@ class BitmapData implements IBitmapDrawable
 					pixel = pixels.readUnsignedInt();
 					testPixel = testPixels.readUnsignedInt();
 
-					if ((pixel >> 24) & 0xFF > firstAlphaThreshold && (testPixel >> 24) & 0xFF > secondAlphaThreshold)
+					if ((pixel >> 24) & 0xFF >= firstAlphaThreshold && (testPixel >> 24) & 0xFF >= secondAlphaThreshold)
 					{
 						Rectangle.__pool.release(hitRect);
 						return true;
@@ -2519,7 +2574,7 @@ class BitmapData implements IBitmapDrawable
 				{
 					pixel = pixels.readUnsignedInt();
 
-					if ((pixel >> 24) & 0xFF > firstAlphaThreshold)
+					if ((pixel >> 24) & 0xFF >= firstAlphaThreshold)
 					{
 						Rectangle.__pool.release(secondRectangle);
 						return true;
