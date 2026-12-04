@@ -11,6 +11,7 @@ import openfl.display3D.IndexBuffer3D;
 import openfl.display3D.VertexBuffer3D;
 import openfl.display3D._internal.GLFramebuffer;
 import openfl.display3D._internal.GLRenderbuffer;
+import openfl.display3D._internal.TextureUploadWorker;
 import openfl.display3D.textures.TextureBase;
 import openfl.errors.Error;
 import openfl.filters.BitmapFilter;
@@ -1113,7 +1114,9 @@ class BitmapData implements IBitmapDrawable
 		// its own scale does not apply either, so a source scaled to 0 is drawn
 		var renderParent = displayObject.__renderParent != null ? displayObject.__renderParent : displayObject.parent;
 		if (displayObject.__isMask && renderParent == null) renderParent = displayObject.__maskTarget;
-		displayObject.__renderable = (displayObject.__visible && !displayObject.__isMask && (renderParent == null || !renderParent.__isMask));
+		displayObject.__renderable = (displayObject.__visible
+			&& !displayObject.__isMask
+			&& (renderParent == null || !renderParent.__isMask));
 
 		if (displayObject.__children != null)
 		{
@@ -1459,12 +1462,39 @@ class BitmapData implements IBitmapDrawable
 	{
 		if (texture == null) return null;
 
-		var bitmapData = new BitmapData(texture.__width, texture.__height, true, 0);
+		var bitmapData = new BitmapData(0, 0, true, 0);
+		bitmapData.width = texture.__width;
+		bitmapData.height = texture.__height;
+		bitmapData.rect = new Rectangle(0, 0, bitmapData.width, bitmapData.height);
+		bitmapData.__textureWidth = bitmapData.width;
+		bitmapData.__textureHeight = bitmapData.height;
+		bitmapData.__isValid = bitmapData.width > 0 && bitmapData.height > 0;
 		bitmapData.readable = false;
 		bitmapData.__texture = texture;
 		bitmapData.__textureContext = texture.__textureContext;
 		bitmapData.image = null;
 		return bitmapData;
+	}
+
+	/**
+		Uploads this bitmap and attaches the texture to this same
+		BitmapData when the upload is complete. The returned Future resolves to this
+		instance, and its CPU image and readability are preserved.
+
+		@param context The Context3D used to render the returned bitmap.
+		@param useThread Uses a Thread and a Shared Context to upload this bitmapdata to the GPU asycronously
+		@returns A Future for the uploaded bitmap.
+	**/
+	public function uploadToGPU(context:Context3D, useThread:Bool = false):Future<BitmapData>
+	{
+		if (useThread) return TextureUploadWorker.upload(this, context);
+		else if (__texture == null) getTexture(context);
+
+		final indexBuffer = getIndexBuffer(context);
+		@:privateAccess
+		context.__bindGLElementArrayBuffer(indexBuffer.__id);
+
+		return Future.withValue(this);
 	}
 
 	/**
