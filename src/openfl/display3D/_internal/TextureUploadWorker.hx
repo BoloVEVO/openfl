@@ -11,8 +11,8 @@ import lime.graphics.Image;
 import lime.graphics.ImageBuffer;
 import lime.graphics.RenderContext;
 import lime.system.ThreadPool;
-import lime.system.WorkOutput;
 import lime.system.WorkOutput.ThreadMode;
+import lime.system.WorkOutput;
 import lime.ui.Window;
 import lime.utils.UInt8Array;
 import openfl.display3D._internal.TextureUploadBackend.TextureUploadBackendError;
@@ -108,7 +108,7 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 			try
 			{
 				__backend = TextureUploadBackendFactory.create(__context, __window);
-				__pool = new ThreadPool(0, 1, MULTI_THREADED);
+				__pool = new ThreadPool(1, 1, MULTI_THREADED);
 				__pool.onComplete.add(__onUploadComplete);
 				__pool.onUncaughtError.add(__onUploadError);
 			}
@@ -121,6 +121,20 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 
 		if (__result != null)
 		{
+			// The worker has submitted the pixels, but the GPU may still be busy.
+			if (__result.error == null)
+			{
+				try
+				{
+					if (!__isSourceCurrent(__result.job)) throw "BitmapData was modified or disposed during texture upload";
+					if (!__backend.isReady(__result.job.handle)) return;
+				}
+				catch (exception:Dynamic)
+				{
+					__result.error = exception;
+					__result.fatal = __isFatal(exception);
+				}
+			}
 			var result = __result;
 			__result = null;
 			__active = null;
@@ -129,7 +143,9 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 			{
 				__backend.cancel(job.handle, true);
 				if (result.fatal) __stop("The texture upload backend cannot process further uploads");
-				job.promise.error(result.error);
+				var promise = job.promise;
+				job.release();
+				promise.error(result.error);
 				if (__closed) return;
 			}
 			else
@@ -144,12 +160,21 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 				{
 					error = exception;
 				}
-				if (error == null) job.promise.complete(job.source);
+
+				if (error == null)
+				{
+					var source = job.source;
+					var promise = job.promise;
+					job.release();
+					promise.complete(source);
+				}
 				else
 				{
 					__backend.cancel(job.handle, true);
 					if (__isFatal(error)) __stop("The texture upload backend cannot process further uploads");
-					job.promise.error(error);
+					var promise = job.promise;
+					job.release();
+					promise.error(error);
 				}
 			}
 		}
@@ -170,7 +195,9 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 			__active = null;
 			if (job.handle != null) __backend.cancel(job.handle, true);
 			if (__isFatal(exception)) __stop("The texture upload backend cannot process further uploads");
-			job.promise.error(exception);
+			var promise = job.promise;
+			job.release();
+			promise.error(exception);
 		}
 	}
 
@@ -194,18 +221,31 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 
 	private static function __isFatal(error:Dynamic):Bool
 	{
-		return Std.isOfType(error, TextureUploadBackendError) && (cast error:TextureUploadBackendError).fatal;
+		return Std.isOfType(error, TextureUploadBackendError) && (cast error : TextureUploadBackendError).fatal;
 	}
 
 	private static function __isSourceCurrent(job:TextureUploadJob):Bool
 	{
 		var bitmap = job.source;
 		var image = job.image;
-		return bitmap.__isValid && bitmap.readable && bitmap.image == image && image.buffer == job.buffer && image.buffer.data == job.pixels
-			&& image.buffer.width == job.bufferWidth && image.buffer.height == job.bufferHeight && image.buffer.bitsPerPixel == 32
-			&& image.version == job.version && bitmap.width == job.width && bitmap.height == job.height
-			&& image.width == job.width && image.height == job.height && image.offsetX == job.offsetX && image.offsetY == job.offsetY
-			&& image.format == job.format && image.premultiplied == job.premultiplied && image.transparent == job.transparent;
+		return bitmap.__isValid
+			&& bitmap.readable
+			&& bitmap.image == image
+			&& image.buffer == job.buffer
+			&& image.buffer.data == job.pixels
+			&& image.buffer.width == job.bufferWidth
+			&& image.buffer.height == job.bufferHeight
+			&& image.buffer.bitsPerPixel == 32
+			&& image.version == job.version
+			&& bitmap.width == job.width
+			&& bitmap.height == job.height
+			&& image.width == job.width
+			&& image.height == job.height
+			&& image.offsetX == job.offsetX
+			&& image.offsetY == job.offsetY
+			&& image.format == job.format
+			&& image.premultiplied == job.premultiplied
+			&& image.transparent == job.transparent;
 	}
 
 	private function __onUploadComplete(value:Dynamic):Void
@@ -249,6 +289,9 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 		{
 			__pool.onComplete.remove(__onUploadComplete);
 			__pool.onUncaughtError.remove(__onUploadError);
+			__pool.minThreads = 0;
+			__pool.cancel();
+			__pool = null;
 		}
 		if (__backend != null)
 		{
@@ -256,13 +299,23 @@ import openfl.display3D._internal.TextureUploadBackend.TextureUploadHandle;
 			__backend.dispose();
 		}
 		__backend = null;
-		if (__active != null) __active.promise.error(__stopReason);
+		var active = __active;
 		__active = null;
 		__result = null;
 		var jobs = __jobs;
 		__jobs = [];
+		if (active != null)
+		{
+			var promise = active.promise;
+			active.release();
+			promise.error(__stopReason);
+		}
 		for (job in jobs)
-			job.promise.error(__stopReason);
+		{
+			var promise = job.promise;
+			job.release();
+			promise.error(__stopReason);
+		}
 	}
 	#end
 }
@@ -286,6 +339,16 @@ private class TextureUploadJob
 	public var transparent:Bool;
 	public var promise:Promise<BitmapData>;
 	public var handle:TextureUploadHandle;
+
+	public function release():Void
+	{
+		source = null;
+		image = null;
+		buffer = null;
+		pixels = null;
+		promise = null;
+		handle = null;
+	}
 
 	public function new(source:BitmapData, promise:Promise<BitmapData>)
 	{

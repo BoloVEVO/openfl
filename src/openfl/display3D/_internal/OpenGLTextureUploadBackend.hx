@@ -2,11 +2,13 @@ package openfl.display3D._internal;
 
 #if (cpp && (windows || mac || linux) && !android && !ios && !tvos && !winrt && !rpi && lime_shared_gl_context && lime_threads && lime_opengl && lime_cffi && !cppia && haxe_ver >= 4.3)
 import haxe.io.Bytes;
+import haxe.Int64;
 import lime._internal.backend.native.NativeOpenGLRenderContext;
 import lime.graphics.Image;
 import lime.graphics.ImageBuffer;
 import lime.graphics.RenderContext;
 import lime.graphics.opengl.GLSharedContext;
+import lime.graphics.opengl.GLSync;
 import lime.ui.Window;
 import lime.utils.UInt8Array;
 import openfl.display.BitmapData;
@@ -26,6 +28,7 @@ import openfl.display3D.textures.TextureBase;
 	private var __context:Context3D;
 	private var __shared:GLSharedContext;
 	private var __gl:NativeOpenGLRenderContext;
+	private var __useFences:Bool;
 
 	public function new(context:Context3D, window:Window)
 	{
@@ -36,6 +39,25 @@ import openfl.display3D.textures.TextureBase;
 		{
 			// Do not share Lime's binding state with the render thread.
 			__gl = @:privateAccess new NativeOpenGLRenderContext();
+			__useFences = __gl.version >= 3.2;
+			if (!__useFences && __gl.version >= 3)
+			{
+				// Core profiles require indexed extension queries (GL_NUM_EXTENSIONS).
+				var count = __gl.getInteger(0x821D);
+				for (i in 0...count)
+				{
+					if (__gl.getStringi(__gl.EXTENSIONS, i) == "GL_ARB_sync")
+					{
+						__useFences = true;
+						break;
+					}
+				}
+			}
+			else if (!__useFences)
+			{
+				var extensions = __gl.getSupportedExtensions();
+				__useFences = extensions != null && extensions.indexOf("ARB_sync") >= 0;
+			}
 		}
 		catch (error:Dynamic)
 		{
@@ -63,12 +85,33 @@ import openfl.display3D.textures.TextureBase;
 
 	public function upload(image:Image, handle:TextureUploadHandle):Void
 	{
-		if ((cast handle:OpenGLTextureUploadHandle).texture == null) return;
+		var upload:OpenGLTextureUploadHandle = cast handle;
+		if (upload.texture == null) return;
 		if (!__shared.makeCurrent()) throw "Could not make the upload OpenGL context current";
 		var error:Dynamic = null;
 		try
 		{
-			__uploadPixels(image, (cast handle:OpenGLTextureUploadHandle).texture);
+			__uploadPixels(image, upload.texture);
+			if (__useFences)
+			{
+				upload.fence = __gl.fenceSync(__gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+				var syncError = __gl.getError();
+				if (syncError != __gl.NO_ERROR) throw 'Could not create the texture upload fence: $syncError';
+				// A native build without sync entry points returns null without a GL error.
+				if (upload.fence == null) __useFences = false;
+			}
+			if (upload.fence != null)
+			{
+				// Flush in the producing context; a wait in another context cannot flush it.
+				__gl.flush();
+			}
+			else
+			{
+				// Compatibility path for contexts without GL 3.2 / ARB_sync.
+				__gl.finish();
+			}
+			var syncError = __gl.getError();
+			if (syncError != __gl.NO_ERROR) throw 'OpenGL texture synchronization failed: $syncError';
 		}
 		catch (exception:Dynamic)
 		{
@@ -92,9 +135,30 @@ import openfl.display3D.textures.TextureBase;
 		if (error != null) throw error;
 	}
 
+	public function isReady(handle:TextureUploadHandle):Bool
+	{
+		var upload:OpenGLTextureUploadHandle = cast handle;
+		if (upload.fence == null) return true;
+		// Temporary hitch experiment: leave one render callback before the first GL poll.
+		if (upload.deferFirstPoll)
+		{
+			upload.deferFirstPoll = false;
+			return false;
+		}
+		var gl = __context.__context.gl;
+		var status = gl.clientWaitSync(upload.fence, 0, Int64.ofInt(0));
+		if (status == gl.TIMEOUT_EXPIRED) return false;
+		if (status != gl.ALREADY_SIGNALED && status != gl.CONDITION_SATISFIED)
+			throw new TextureUploadBackendError('Could not poll the texture upload fence: $status (GL error ${gl.getError()})', true);
+		gl.deleteSync(upload.fence);
+		upload.fence = null;
+		return true;
+	}
+
 	public function complete(bitmap:BitmapData, image:Image, handle:TextureUploadHandle):Void
 	{
 		var upload:OpenGLTextureUploadHandle = cast handle;
+		if (upload.fence != null) throw "Texture upload is not ready for completion";
 		if (__hasCurrentTexture(bitmap, image))
 		{
 			// The renderer may have uploaded the bitmap while this job was in flight.
@@ -121,10 +185,15 @@ import openfl.display3D.textures.TextureBase;
 
 	public function cancel(handle:TextureUploadHandle, contextAvailable:Bool):Void
 	{
-		if (contextAvailable && handle != null)
+		if (handle != null)
 		{
 			var upload:OpenGLTextureUploadHandle = cast handle;
-			if (upload.texture != null) upload.texture.dispose();
+			if (contextAvailable)
+			{
+				if (upload.fence != null) __context.__context.gl.deleteSync(upload.fence);
+				if (upload.texture != null) upload.texture.dispose();
+			}
+			upload.fence = null;
 			upload.texture = null;
 		}
 	}
@@ -173,8 +242,6 @@ import openfl.display3D.textures.TextureBase;
 			throw 'OpenGL texture upload failed: ${error}';
 		}
 
-		// Wait on the worker so the renderer can use the texture immediately.
-		__gl.finish();
 		__gl.bindTexture(__gl.TEXTURE_2D, null);
 		error = __gl.getError();
 		if (error != __gl.NO_ERROR) throw 'OpenGL texture synchronization failed: ${error}';
@@ -183,6 +250,8 @@ import openfl.display3D.textures.TextureBase;
 
 private class OpenGLTextureUploadHandle implements TextureUploadHandle
 {
+	public var fence:GLSync;
+	public var deferFirstPoll:Bool = true;
 	public var texture:RectangleTexture;
 	public var previousTexture:TextureBase;
 	public var previousContext:RenderContext;

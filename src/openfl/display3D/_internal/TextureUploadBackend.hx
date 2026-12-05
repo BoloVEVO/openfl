@@ -6,7 +6,7 @@ import openfl.display.BitmapData;
 
 /**
 	Renderer-specific operations used by the asynchronous upload queue.
-	The queue calls prepare, complete, cancel and dispose on the render thread.
+	The queue calls prepare, isReady, complete, cancel and dispose on the render thread.
 	It calls upload on a worker, one upload at a time. Prepare returns a non-null
 	opaque handle for the job; it can defer resource creation to upload. Complete
 	takes ownership of a successful upload and attaches it to the supplied bitmap.
@@ -18,6 +18,12 @@ import openfl.display.BitmapData;
 {
 	public function prepare(bitmap:BitmapData, image:Image):TextureUploadHandle;
 	public function upload(image:Image, handle:TextureUploadHandle):Void;
+	/**
+		Called after upload() returns on the worker. Return false to defer completion
+		until another frame; this must not wait. Backends whose GPU work is already
+		complete when upload() returns can simply return true.
+	**/
+	public function isReady(handle:TextureUploadHandle):Bool;
 	public function complete(bitmap:BitmapData, image:Image, handle:TextureUploadHandle):Void;
 	public function cancel(handle:TextureUploadHandle, contextAvailable:Bool):Void;
 	public function dispose():Void;
