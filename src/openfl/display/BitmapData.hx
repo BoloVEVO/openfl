@@ -11,7 +11,7 @@ import openfl.display3D.IndexBuffer3D;
 import openfl.display3D.VertexBuffer3D;
 import openfl.display3D._internal.GLFramebuffer;
 import openfl.display3D._internal.GLRenderbuffer;
-import openfl.display3D._internal.TextureUploadWorker;
+import openfl.display3D._internal.TextureUploadQueue;
 import openfl.display3D.textures.TextureBase;
 import openfl.errors.Error;
 import openfl.filters.BitmapFilter;
@@ -1480,14 +1480,21 @@ class BitmapData implements IBitmapDrawable
 		Uploads this bitmap and attaches the texture to this same
 		BitmapData when the upload is complete. The returned Future resolves to this
 		instance, and its CPU image and readability are preserved.
+		An asynchronous upload may take several frames. Do not modify or dispose the
+		bitmap until its Future has completed.
+		The OpenGL backend fills a pixel unpack buffer on a worker and polls the
+		transfer on the rendering context. Do not draw the bitmap or use its
+		existing texture until the Future completes.
+		Call this method on the thread that owns the rendering context.
 
 		@param context The Context3D used to render the returned bitmap.
-		@param useThread Uses a Thread and a Shared Context to upload this bitmapdata to the GPU asycronously
+		@param useThread Upload asynchronously using the renderer's upload backend.
+			For OpenGL, uploads require a shared context and a pixel unpack buffer.
 		@returns A Future for the uploaded bitmap.
 	**/
 	public function uploadToGPU(context:Context3D, useThread:Bool = false):Future<BitmapData>
 	{
-		if (useThread) return TextureUploadWorker.upload(this, context);
+		if (useThread) return TextureUploadQueue.upload(this, context);
 		else if (__texture == null) getTexture(context);
 
 		final indexBuffer = getIndexBuffer(context);
@@ -1726,13 +1733,7 @@ class BitmapData implements IBitmapDrawable
 
 			if (__indexBuffer == null)
 			{
-				__indexBufferData = new UInt16Array(6);
-				__indexBufferData[0] = 0;
-				__indexBufferData[1] = 1;
-				__indexBufferData[2] = 2;
-				__indexBufferData[3] = 2;
-				__indexBufferData[4] = 1;
-				__indexBufferData[5] = 3;
+				__indexBufferData = __createDefaultIndexBufferData();
 				__indexBuffer = context.createIndexBuffer(6);
 			}
 
@@ -1742,6 +1743,20 @@ class BitmapData implements IBitmapDrawable
 
 		return __indexBuffer;
 	}
+
+	#if lime
+	@:noCompletion private static function __createDefaultIndexBufferData():UInt16Array
+	{
+		var data = new UInt16Array(6);
+		data[0] = 0;
+		data[1] = 1;
+		data[2] = 2;
+		data[3] = 2;
+		data[4] = 1;
+		data[5] = 3;
+		return data;
+	}
+	#end
 
 	/**
 		**BETA**
@@ -2397,6 +2412,18 @@ class BitmapData implements IBitmapDrawable
 				#end
 			}
 			#end
+
+			if (__texture.__immutableStorage
+				&& (textureImage.buffer.width != __texture.__width
+					|| textureImage.buffer.height != __texture.__height
+					|| textureImage.buffer.bitsPerPixel != 32
+					|| textureImage.buffer.data == null))
+			{
+				// Immutable storage cannot be redefined for a different image layout.
+				var previousTexture = __texture;
+				__texture = context.createRectangleTexture(width, height, BGRA, false);
+				previousTexture.dispose();
+			}
 
 			__texture.__uploadFromImage(textureImage);
 

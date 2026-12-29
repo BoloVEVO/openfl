@@ -3,6 +3,7 @@ package openfl.display3D.textures;
 #if !flash
 import openfl.display._internal.SamplerState;
 import openfl.display.BitmapData;
+import openfl.display3D._internal.GLTexture;
 import openfl.utils._internal.ArrayBufferView;
 import openfl.utils._internal.UInt8Array;
 import openfl.utils.ByteArray;
@@ -25,9 +26,9 @@ import openfl.utils.ByteArray;
 @:final class RectangleTexture extends TextureBase
 {
 	@:noCompletion private function new(context:Context3D, width:Int, height:Int, format:String, optimizeForRenderToTexture:Bool,
-			allocateStorage:Bool = true)
+			allocateStorage:Bool = true, preparedTexture:GLTexture = null)
 	{
-		super(context);
+		super(context, preparedTexture);
 
 		__width = width;
 		__height = height;
@@ -118,7 +119,15 @@ import openfl.utils.ByteArray;
 		var gl = __context.gl;
 
 		__context.__bindGLTexture2D(__textureID);
-		gl.texImage2D(__textureTarget, 0, __internalFormat, __width, __height, 0, __format, gl.UNSIGNED_BYTE, data);
+		if (__immutableStorage)
+		{
+			// A null upload requests uninitialized storage, which is already allocated.
+			if (data != null) gl.texSubImage2D(__textureTarget, 0, 0, 0, __width, __height, __format, gl.UNSIGNED_BYTE, data);
+		}
+		else
+		{
+			gl.texImage2D(__textureTarget, 0, __internalFormat, __width, __height, 0, __format, gl.UNSIGNED_BYTE, data);
+		}
 		__context.__bindGLTexture2D(null);
 		__setLevelMemory(0, __width * __height * 4);
 	}

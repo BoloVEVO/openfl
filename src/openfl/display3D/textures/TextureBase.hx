@@ -46,6 +46,7 @@ class TextureBase extends EventDispatcher
 	@:noCompletion private var __glFramebuffer:GLFramebuffer;
 	@:noCompletion private var __glStencilRenderbuffer:GLRenderbuffer;
 	@:noCompletion private var __height:Int;
+	@:noCompletion private var __immutableStorage:Bool = false;
 	@:noCompletion private var __internalFormat:Int;
 	@:noCompletion private var __levelMemory:Array<Int>;
 	@:noCompletion private var __memoryUsage:Int = 0;
@@ -58,7 +59,7 @@ class TextureBase extends EventDispatcher
 	@:noCompletion private var __textureTarget:Int;
 	@:noCompletion private var __width:Int;
 
-	@:noCompletion private function new(context:Context3D)
+	@:noCompletion private function new(context:Context3D, preparedTexture:GLTexture = null)
 	{
 		super();
 
@@ -66,7 +67,7 @@ class TextureBase extends EventDispatcher
 		var gl = __context.gl;
 		// __textureTarget = target;
 
-		__textureID = gl.createTexture();
+		__textureID = preparedTexture != null ? preparedTexture : gl.createTexture();
 		__textureContext = __context.__context;
 
 		__initFormats(context);
@@ -448,7 +449,14 @@ class TextureBase extends EventDispatcher
 			gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, format, gl.UNSIGNED_BYTE, image.src);
 		}
 		#else
-		gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, image.buffer.width, image.buffer.height, 0, format, gl.UNSIGNED_BYTE, image.data);
+		if (__immutableStorage)
+		{
+			gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, image.buffer.width, image.buffer.height, format, gl.UNSIGNED_BYTE, image.data);
+		}
+		else
+		{
+			gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, image.buffer.width, image.buffer.height, 0, format, gl.UNSIGNED_BYTE, image.data);
+		}
 		#end
 
 		__context.__bindGLTexture2D(null);

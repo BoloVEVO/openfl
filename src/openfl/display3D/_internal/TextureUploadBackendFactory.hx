@@ -1,13 +1,14 @@
 package openfl.display3D._internal;
 
-#if (cpp && lime_threads && !cppia && haxe_ver >= 4.3)
+#if (cpp && !cppia && haxe_ver >= 4.3)
 import lime.ui.Window;
 import openfl.display3D.Context3D;
 
 /**
 	Registers renderer-specific upload backends. Factories run on the render
-	thread and return null for contexts they do not support. Register or remove
-	factories on that thread before starting an upload for the context.
+	thread and return null for contexts they do not support. Each backend is
+	responsible for making its own renderer context current when necessary.
+	Register or remove factories on that thread before starting an upload.
 **/
 @:access(openfl.display3D.Context3D)
 @:noCompletion class TextureUploadBackendFactory
@@ -32,8 +33,8 @@ import openfl.display3D.Context3D;
 			if (backend != null) return backend;
 		}
 
-		#if ((windows || mac || linux) && !android && !ios && !tvos && !winrt && !rpi && lime_shared_gl_context && lime_opengl && lime_cffi)
-		if (context.__context.type == OPENGL) return new OpenGLTextureUploadBackend(context, window);
+		#if ((windows || mac || linux) && !android && !ios && !tvos && !winrt && !rpi && lime_opengl && lime_cffi)
+		if (context.__context.type == OPENGL) return GLTexUploadBackend.create(context, window);
 		#end
 		throw "No asynchronous texture upload backend is available for this renderer";
 	}

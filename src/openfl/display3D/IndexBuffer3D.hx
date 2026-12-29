@@ -35,18 +35,20 @@ import openfl.Vector;
 	@:noCompletion private var __tempUInt16Array:UInt16Array;
 	@:noCompletion private var __usage:Int;
 
-	@:noCompletion private function new(context3D:Context3D, numIndices:Int, bufferUsage:Context3DBufferUsage)
+	@:noCompletion private function new(context3D:Context3D, numIndices:Int, bufferUsage:Context3DBufferUsage, preparedBuffer:GLBuffer = null,
+			accountMemory:Bool = true)
 	{
 		__context = context3D;
 		__numIndices = numIndices;
 
 		var gl = __context.gl;
-		__id = gl.createBuffer();
+		// A prepared buffer has already been populated by the upload backend.
+		__id = preparedBuffer != null ? preparedBuffer : gl.createBuffer();
 
 		__usage = (bufferUsage == Context3DBufferUsage.DYNAMIC_DRAW) ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
 
-		__memoryUsage = __numIndices * 2;
-		__context.__changeMemoryUsage(__memoryUsage);
+		__memoryUsage = accountMemory ? __numIndices * 2 : 0;
+		if (accountMemory) __context.__changeMemoryUsage(__memoryUsage);
 	}
 
 	/**
