@@ -116,9 +116,7 @@ import js.html.CanvasRenderingContext2D;
 		__logicalStrokePadding = 0;
 		__positionX = 0;
 		__positionY = 0;
-		__renderTransform = new Matrix();
 		__usedShaderBuffers = new List<ShaderBuffer>();
-		__worldTransform = new Matrix();
 		__width = 0;
 		__height = 0;
 
@@ -1745,6 +1743,16 @@ import js.html.CanvasRenderingContext2D;
 				var hit = __hitTestFilledRects(px, py);
 				if (hit >= 0) return hit == 1;
 
+				if (__renderTransform == null)
+				{
+					__renderTransform = new Matrix();
+				}
+
+				if (__worldTransform == null)
+				{
+					__worldTransform = new Matrix();
+				}
+
 				#if (js && html5)
 				return CanvasGraphics.hitTest(this, px, py);
 				#elseif (lime_cffi)
@@ -1940,8 +1948,9 @@ import js.html.CanvasRenderingContext2D;
 	@:noCompletion private function __inflateLogicalBounds(minX:Float, minY:Float, maxX:Float, maxY:Float, stroked:Bool = true):Void
 	{
 		var padding = stroked ? __logicalStrokePadding : 0;
-		__inflateLogicalPoint((minX < maxX ? minX : maxX) - padding, (minY < maxY ? minY : maxY) - padding);
-		__inflateLogicalPoint((minX < maxX ? maxX : minX) + padding, (minY < maxY ? maxY : minY) + padding);
+		// a size that is NaN counts for nothing, as in __inflateBounds()
+		__inflateLogicalPoint((maxX < minX ? maxX : minX) - padding, (maxY < minY ? maxY : minY) - padding);
+		__inflateLogicalPoint((maxX > minX ? maxX : minX) + padding, (maxY > minY ? maxY : minY) + padding);
 	}
 
 	@:noCompletion private function __inflateLogicalPoint(x:Float, y:Float):Void
@@ -2096,7 +2105,7 @@ import js.html.CanvasRenderingContext2D;
 
 				case BEGIN_BITMAP_FILL:
 					var c = data.readBeginBitmapFill();
-					graphicsData.push(new GraphicsBitmapFill(c.bitmap, c.matrix.clone(), c.repeat, c.smooth));
+					graphicsData.push(new GraphicsBitmapFill(c.bitmap, c.matrix != null ? c.matrix.clone() : null, c.repeat, c.smooth));
 
 				case BEGIN_FILL:
 					var c = data.readBeginFill();
@@ -2104,8 +2113,8 @@ import js.html.CanvasRenderingContext2D;
 
 				case BEGIN_GRADIENT_FILL:
 					var c = data.readBeginGradientFill();
-					graphicsData.push(new GraphicsGradientFill(c.type, c.colors, c.alphas, c.ratios, c.matrix.clone(), c.spreadMethod, c.interpolationMethod,
-						c.focalPointRatio));
+					graphicsData.push(new GraphicsGradientFill(c.type, c.colors.copy(), c.alphas.copy(), c.ratios.copy(),
+						c.matrix != null ? c.matrix.clone() : null, c.spreadMethod, c.interpolationMethod, c.focalPointRatio));
 
 				case BEGIN_SHADER_FILL:
 
@@ -2224,6 +2233,16 @@ import js.html.CanvasRenderingContext2D;
 
 		var inverseA:Float;
 		var inverseD:Float;
+
+		if (__renderTransform == null)
+		{
+			__renderTransform = new Matrix();
+		}
+
+		if (__worldTransform == null)
+		{
+			__worldTransform = new Matrix();
+		}
 
 		if (__owner.__worldScale9Grid != null)
 		{

@@ -21,7 +21,7 @@ import lime.system.System;
 
 class ByteArrayTest extends Test
 {
-	public function test_lengthGrowthFillsWithZeros():Void
+	public function test_lengthGrowthGivesBackBytes():Void
 	{
 		var byteArray = new ByteArray();
 		byteArray.writeUnsignedInt(0xFFFFFFFF);
@@ -30,26 +30,90 @@ class ByteArrayTest extends Test
 		byteArray.length = 2;
 		byteArray.length = 8;
 
-		Assert.equals(8, byteArray.length);
-		Assert.equals(0xFF, byteArray[1]);
-
 		// The documentation says the bytes past the old length are zeros, but the AIR and Flash
 		// runtimes give back the bytes that were there before the length was reduced
-		#if !flash
-		for (i in 2...8)
+		Assert.equals(8, byteArray.length);
+		for (i in 0...8)
+		{
+			Assert.equals(0xFF, byteArray[i]);
+		}
+	}
+
+	public function test_lengthGrowthAfterClearGivesZeros():Void
+	{
+		var byteArray = new ByteArray();
+		byteArray.writeUnsignedInt(0xFFFFFFFF);
+		byteArray.writeUnsignedInt(0xFFFFFFFF);
+
+		byteArray.clear();
+		Assert.equals(0, byteArray.length);
+		Assert.equals(0, byteArray.position);
+
+		byteArray.length = 8;
+		for (i in 0...8)
 		{
 			Assert.equals(0, byteArray[i]);
 		}
 
-		byteArray.length = 0;
-		byteArray.length = 4;
+		// it still works
+		byteArray.writeInt(5);
+		byteArray.position = 0;
+		Assert.equals(5, byteArray.readInt());
+		Assert.equals(8, byteArray.length);
+	}
+
+	public function test_bytesNeverWrittenAreZeros():Void
+	{
+		var notZero = 0;
+		for (i in 0...500)
+		{
+			// leaves something in the memory that the next one may get
+			var used = new ByteArray();
+			for (j in 0...100)
+				used.writeByte(0xFF);
+
+			var byteArray = new ByteArray();
+			for (j in 0...100)
+				byteArray.writeByte(0xFF);
+			// a little at a time, to stay in what is allocated already, then past it
+			byteArray.length = 120;
+			byteArray.position = 139;
+			byteArray.writeByte(0);
+			byteArray.length = 400;
+			for (j in 100...400)
+			{
+				if (byteArray[j] != 0) notZero++;
+			}
+		}
+		Assert.equals(0, notZero);
+	}
+
+	// Flash's length is a uint, so it reads -1 as 4294967295 and throws Error #1000 when it can't allocate that
+	#if !flash
+	public function test_lengthNegativeIsIgnored():Void
+	{
+		var byteArray = new ByteArray();
+		byteArray.writeUnsignedInt(0x04030201);
+		byteArray.position = 2;
+
+		byteArray.length = -1;
+
+		Assert.equals(4, byteArray.length);
+		Assert.equals(2, byteArray.position);
 
 		for (i in 0...4)
 		{
-			Assert.equals(0, byteArray[i]);
+			Assert.equals(i + 1, byteArray[i]);
 		}
-		#end
+
+		// the array still works
+		byteArray.position = 4;
+		byteArray.writeByte(5);
+
+		Assert.equals(5, byteArray.length);
+		Assert.equals(5, byteArray[4]);
 	}
+	#end
 
 	// Is this right?
 	private static var uncompressedValues = [100, 100, 100, 100];
@@ -380,17 +444,67 @@ class ByteArrayTest extends Test
 		Assert.equals(0xFFCC99AA, data.readInt());
 	}
 
-	/* Note: cannot find a test for this
-		public function test_testReadWriteMultiByte()
+	public function test_readWriteMultiByte():Void
+	{
+		for (charSet in ["utf-8", "UTF-8", "us-ascii", "iso-8859-1", "shift-jis", "gb2312", "unicode"])
 		{
 			var data = new ByteArray();
-			var encoding = "utf-8";
-			data.writeMultiByte("a", encoding);
-			Assert.equals(4, data.length );
-			data.position = 0;
+			data.writeMultiByte("Hello", charSet);
+			data.writeMultiByte("World", charSet);
 
-			Assert.equals( "a", data.readMultiByte(4, encoding));
-	}*/
+			// one after the other, so the position has to move
+			var length = Std.int(data.length / 2);
+			data.position = 0;
+			Assert.equals("Hello", data.readMultiByte(length, charSet));
+			Assert.equals(length, data.position);
+			Assert.equals("World", data.readMultiByte(length, charSet));
+			Assert.equals(length * 2, data.position);
+		}
+	}
+
+	#if !flash
+	public function test_writeMultiByteWritesUTF8():Void
+	{
+		for (charSet in ["utf-8", "UTF-8", "us-ascii", "iso-8859-1", "shift-jis", "gb2312", "unicode", "unknown"])
+		{
+			var data = new ByteArray();
+			data.writeMultiByte("h\u00E9\u3042", charSet);
+			Assert.equals(6, data.length);
+			Assert.equals(0x68, data[0]);
+			Assert.equals(0xC3, data[1]);
+			Assert.equals(0xA9, data[2]);
+			Assert.equals(0xE3, data[3]);
+
+			data.position = 0;
+			Assert.equals("h\u00E9\u3042", data.readMultiByte(6, charSet));
+			Assert.equals(6, data.position);
+		}
+	}
+	#end
+
+	#if (html5 || flash)
+	public function test_readMultiByteOfCharacterSet():Void
+	{
+		var read = function(bytes:Array<Int>, charSet:String):String
+		{
+			var data = new ByteArray();
+			data.writeByte(0x41);
+			for (byte in bytes)
+				data.writeByte(byte);
+			data.writeByte(0x42);
+			data.position = 1;
+			var text = data.readMultiByte(bytes.length, charSet);
+			Assert.equals(bytes.length + 1, data.position);
+			return text;
+		};
+
+		Assert.equals("h\u00E9", read([0x68, 0xE9], "iso-8859-1"));
+		Assert.equals("\u3042", read([0x82, 0xA0], "shift-jis"));
+		Assert.equals("\u4F60\u597D", read([0xC4, 0xE3, 0xBA, 0xC3], "gb2312"));
+		Assert.equals("Hi", read([0x48, 0, 0x69, 0], "unicode"));
+	}
+	#end
+
 	/* TODO: use haxe's serializer
 		public function test_testReadWriteObject()
 		{
@@ -949,6 +1063,68 @@ class ByteArrayTest extends Test
 		Assert.equals(3.1, value.field7[2]);
 	}
 	#end
+
+	public function test_writeObject_AMF0_strings():Void
+	{
+		// lengths count bytes: these are the bytes that Flash writes
+		var object:Dynamic = {};
+		Reflect.setField(object, "\u00e9", "\u20ac");
+		for (expected in [
+			{value: ("" : Dynamic), hex: "020000"},
+			{value: ("abc" : Dynamic), hex: "020003616263"},
+			{value: ("a\u00e9b" : Dynamic), hex: "02000461c3a962"},
+			{value: object, hex: "030002c3a9020003e282ac000009"}
+		])
+		{
+			var byteArray = new ByteArray();
+			byteArray.objectEncoding = ObjectEncoding.AMF0;
+			byteArray.writeObject(expected.value);
+			var hex = "";
+			for (i in 0...byteArray.length)
+			{
+				hex += StringTools.hex(byteArray[i], 2).toLowerCase();
+			}
+			Assert.equals(expected.hex, hex);
+		}
+	}
+
+	public function test_readWriteObject_AMF0_strings():Void
+	{
+		var characters = [];
+		for (i in 0...40000)
+		{
+			characters.push("\u00e9");
+		}
+		// 80000 bytes, which need the long string type
+		var long = characters.join("");
+		var object:Dynamic = {};
+		Reflect.setField(object, "\u00e9", "\u20ac");
+		Reflect.setField(object, "list", ["\u00e9", "b"]);
+		Reflect.setField(object, "caf\u00e9", 1);
+		Reflect.setField(object, "\u65e5\u672c", 2);
+		Reflect.setField(object, "👍", 3);
+
+		var byteArray = new ByteArray();
+		byteArray.objectEncoding = ObjectEncoding.AMF0;
+		byteArray.writeObject("a\u00e9b");
+		byteArray.writeObject(object);
+		byteArray.writeObject(long);
+		byteArray.writeObject("end");
+		byteArray.position = 0;
+
+		Assert.equals("a\u00e9b", byteArray.readObject());
+		var result:Dynamic = byteArray.readObject();
+		Assert.equals("\u20ac", Reflect.field(result, "\u00e9"));
+		Assert.equals(1, Reflect.field(result, "caf\u00e9"));
+		Assert.equals(2, Reflect.field(result, "\u65e5\u672c"));
+		Assert.isTrue(Reflect.fields(result).indexOf("👍") != -1);
+		var list:Array<Dynamic> = Reflect.field(result, "list");
+		Assert.equals("\u00e9,b", list.join(","));
+		var longResult:String = byteArray.readObject();
+		Assert.isTrue(long == longResult);
+		Assert.equals("end", byteArray.readObject());
+		Assert.equals(0, Std.int(byteArray.bytesAvailable));
+	}
 
 	// TODO: Enable on Flash
 	#if !flash

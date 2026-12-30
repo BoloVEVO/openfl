@@ -41,7 +41,7 @@ class Namespace
 	#if openfljs
 	@:noCompletion private static function __init__()
 	{
-		untyped global.Object.defineProperties(QName.prototype, {
+		untyped global.Object.defineProperties(Namespace.prototype, {
 			"uri": {
 				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_uri (); }")
 			},
@@ -133,6 +133,22 @@ class Namespace
 				__uri = Std.string(uriValue);
 			}
 		}
+	}
+
+	/**
+		Equivalent to the `Namespace.uri` property.
+	**/
+	public function toString():String
+	{
+		return __uri;
+	}
+
+	/**
+		Returns the URI value of the specified object.
+	**/
+	public function valueOf():String
+	{
+		return __uri;
 	}
 
 	// Getters & Setters

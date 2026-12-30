@@ -127,6 +127,18 @@ class CanvasTextField
 			}
 			else
 			{
+				// graphics.__update might return before it allocates these
+				// matrices. CairoTextField doesn't need this, but its
+				// implementation is a bit different
+				if (graphics.__renderTransform == null)
+				{
+					graphics.__renderTransform = new Matrix();
+				}
+				if (graphics.__worldTransform == null)
+				{
+					graphics.__worldTransform = new Matrix();
+				}
+
 				if (textField.__graphics.__canvas == null)
 				{
 					textField.__graphics.__canvas = cast Browser.document.createElement("canvas");
@@ -220,6 +232,10 @@ class CanvasTextField
 
 						context.font = TextEngine.getFont(group.format);
 						context.fillStyle = color;
+						if (textEngine.__useLetterSpacing)
+						{
+							Reflect.setField(context, "letterSpacing", group.format.letterSpacing + "px");
+						}
 
 						context.fillText(text.substring(group.startIndex, group.endIndex), group.offsetX
 							+ scrollX
@@ -309,9 +325,9 @@ class CanvasTextField
 
 								if (start != null && end != null)
 								{
-									context.fillStyle = "#000000";
+									context.fillStyle = "#" + StringTools.hex(textField.selectionHighlightColor & 0xFFFFFF, 6);
 									context.fillRect(start.x + scrollX - bounds.x, start.y + scrollY, end.x - start.x, group.height);
-									context.fillStyle = "#FFFFFF";
+									context.fillStyle = "#" + StringTools.hex(textField.selectionTextColor & 0xFFFFFF, 6);
 
 									// TODO: fill only once
 

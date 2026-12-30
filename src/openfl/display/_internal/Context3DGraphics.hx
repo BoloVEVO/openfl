@@ -41,7 +41,13 @@ class Context3DGraphics
 	private static var tempIndicesVector:Vector<Int> = new Vector<Int>();
 	private static var tempUvtVector:Vector<Float> = new Vector<Float>();
 	private static var tempScale9VerticesVector:Vector<Float>;
+	private static var renderOrHitTestReader:DrawCommandReader = new DrawCommandReader(null);
+	private static var buildBufferReader:DrawCommandReader = new DrawCommandReader(null);
+	private static inline var RECTS_PER_GROUP:Int = 32;
+
 	private static var tempRects:Array<Rectangle> = [];
+	// The bounds of every 32 of the rectangles, which spares comparing each one with all the others
+	private static var tempRectGroups:Array<Rectangle> = [];
 
 	private static function buildBuffer(graphics:Graphics, renderer:OpenGLRenderer):Void
 	{
@@ -51,7 +57,9 @@ class Context3DGraphics
 		var vertexBufferPositionUVT = 0;
 		var bounds = graphics.__bounds;
 
-		var data = new DrawCommandReader(graphics.__commands);
+		var data = buildBufferReader;
+		data.reset();
+		data.buffer = graphics.__commands;
 
 		var context = renderer.__context3D;
 
@@ -549,20 +557,50 @@ class Context3DGraphics
 		{
 			Rectangle.__pool.release(rect);
 		}
+		for (rect in tempRectGroups)
+		{
+			Rectangle.__pool.release(rect);
+		}
 		#if haxe4
 		tempRects.resize(0);
+		tempRectGroups.resize(0);
 		#else
 		tempRects.splice(0, tempRects.length);
+		tempRectGroups.splice(0, tempRectGroups.length);
 		#end
+	}
+
+	private static function addTempRect(rect:Rectangle):Void
+	{
+		if (tempRects.length % RECTS_PER_GROUP == 0)
+		{
+			var group = Rectangle.__pool.get();
+			group.copyFrom(rect);
+			tempRectGroups.push(group);
+		}
+		else
+		{
+			tempRectGroups[tempRectGroups.length - 1].__expand(rect.x, rect.y, rect.width, rect.height);
+		}
+		tempRects.push(rect);
 	}
 
 	private static function intersectsTempRects(rect:Rectangle):Bool
 	{
-		for (other in tempRects)
+		for (i in 0...tempRectGroups.length)
 		{
-			if (other.intersects(rect))
+			if (!tempRectGroups[i].intersects(rect)) continue;
+
+			var start = i * RECTS_PER_GROUP;
+			var end = start + RECTS_PER_GROUP;
+			if (end > tempRects.length) end = tempRects.length;
+
+			for (j in start...end)
 			{
-				return true;
+				if (tempRects[j].intersects(rect))
+				{
+					return true;
+				}
 			}
 		}
 		return false;
@@ -581,17 +619,17 @@ class Context3DGraphics
 			return false;
 		}
 
-		var data = new DrawCommandReader(graphics.__commands);
+		var data = renderOrHitTestReader;
+		data.reset();
+		data.buffer = graphics.__commands;
+
 		var hasColorFill = false, hasBitmapFill = false, hasShaderFill = false;
 
-		// for each fill, allow drawing only shapes with no intersection because
-		// that would require a cutout. fall back to software for intersections
-
-		// for drawRect(), remember the bounds of each rectangle
+		// The rectangles of one fill cut each other out where they intersect, which only the
+		// software renderers do. So remember the bounds of each one that drawRect() draws.
+		// drawTriangles() and drawQuads() draw one shape over the other, any number of times,
+		// and a shader can't be drawn in software at all
 		cleanupTempRects();
-
-		// drawTriangles() or drawQuads(): for simplicity, we'll allow only one
-		var hasDrawnComplex = false;
 
 		for (type in graphics.__commands.types)
 		{
@@ -608,15 +646,12 @@ class Context3DGraphics
 					hasBitmapFill = true;
 					hasColorFill = false;
 					hasShaderFill = false;
-					hasDrawnComplex = false;
 					cleanupTempRects();
-					data.skip(type);
 
 				case BEGIN_FILL:
 					hasBitmapFill = false;
 					hasColorFill = true;
 					hasShaderFill = false;
-					hasDrawnComplex = false;
 					cleanupTempRects();
 					data.skip(type);
 
@@ -624,14 +659,12 @@ class Context3DGraphics
 					hasBitmapFill = false;
 					hasColorFill = false;
 					hasShaderFill = true;
-					hasDrawnComplex = false;
 					cleanupTempRects();
 					data.skip(type);
 
 				case DRAW_QUADS:
-					if (!hasDrawnComplex && tempRects.length == 0 && (hasColorFill || hasBitmapFill || hasShaderFill))
+					if (hasColorFill || hasBitmapFill || hasShaderFill)
 					{
-						hasDrawnComplex = true;
 						data.skip(type);
 					}
 					else
@@ -645,9 +678,13 @@ class Context3DGraphics
 					var c = data.readDrawRect();
 					var rect = Rectangle.__pool.get();
 					rect.setTo(c.x, c.y, c.width, c.height);
-					if (!hasDrawnComplex && !intersectsTempRects(rect) && (hasColorFill || hasBitmapFill || hasShaderFill))
+					if (hasShaderFill)
 					{
-						tempRects.push(rect);
+						Rectangle.__pool.release(rect);
+					}
+					else if ((hasColorFill || hasBitmapFill) && !intersectsTempRects(rect))
+					{
+						addTempRect(rect);
 					}
 					else
 					{
@@ -658,9 +695,8 @@ class Context3DGraphics
 					}
 
 				case DRAW_TRIANGLES:
-					if (!hasDrawnComplex && tempRects.length == 0 && (hasColorFill || hasBitmapFill || hasShaderFill))
+					if (hasColorFill || hasBitmapFill || hasShaderFill)
 					{
-						hasDrawnComplex = true;
 						data.skip(type);
 					}
 					else
@@ -678,13 +714,11 @@ class Context3DGraphics
 						cleanupTempRects();
 						return false;
 					}
-					data.skip(type);
 
 				case END_FILL:
 					hasBitmapFill = false;
 					hasColorFill = false;
 					hasShaderFill = false;
-					hasDrawnComplex = false;
 					cleanupTempRects();
 					data.skip(type);
 
@@ -783,7 +817,9 @@ class Context3DGraphics
 					scale9Grid = null;
 				}
 
-				var data = new DrawCommandReader(graphics.__commands);
+				var data = renderOrHitTestReader;
+				data.reset();
+				data.buffer = graphics.__commands;
 
 				var context = renderer.__context3D;
 				var gl = context.gl;
@@ -858,10 +894,16 @@ class Context3DGraphics
 							renderer.applyBitmapData(blankBitmapData, true, repeat);
 							#if lime
 							var color:ARGB = (fill : ARGB);
-							tempColorTransform.redOffset = color.r;
-							tempColorTransform.greenOffset = color.g;
-							tempColorTransform.blueOffset = color.b;
-							tempColorTransform.__combine(graphics.__owner.__worldColorTransform);
+							var worldColorTransform = graphics.__owner.__worldColorTransform;
+							tempColorTransform.redMultiplier = worldColorTransform.redMultiplier;
+							tempColorTransform.greenMultiplier = worldColorTransform.greenMultiplier;
+							tempColorTransform.blueMultiplier = worldColorTransform.blueMultiplier;
+							tempColorTransform.alphaMultiplier = worldColorTransform.alphaMultiplier;
+							tempColorTransform.redOffset = color.r * worldColorTransform.redMultiplier + worldColorTransform.redOffset;
+							tempColorTransform.greenOffset = color.g * worldColorTransform.greenMultiplier + worldColorTransform.greenOffset;
+							tempColorTransform.blueOffset = color.b * worldColorTransform.blueMultiplier + worldColorTransform.blueOffset;
+							// the bitmap is opaque already, and the alpha of the fill is applied below
+							tempColorTransform.alphaOffset = worldColorTransform.alphaOffset;
 							renderer.applyAlpha((color.a / 0xFF) * graphics.__owner.__worldAlpha);
 							renderer.applyColorTransform(tempColorTransform);
 							#else
@@ -1019,10 +1061,16 @@ class Context3DGraphics
 									renderer.applyBitmapData(blankBitmapData, true, repeat);
 									#if lime
 									var color:ARGB = (fill : ARGB);
-									tempColorTransform.redOffset = color.r;
-									tempColorTransform.greenOffset = color.g;
-									tempColorTransform.blueOffset = color.b;
-									tempColorTransform.__combine(graphics.__owner.__worldColorTransform);
+									var worldColorTransform = graphics.__owner.__worldColorTransform;
+									tempColorTransform.redMultiplier = worldColorTransform.redMultiplier;
+									tempColorTransform.greenMultiplier = worldColorTransform.greenMultiplier;
+									tempColorTransform.blueMultiplier = worldColorTransform.blueMultiplier;
+									tempColorTransform.alphaMultiplier = worldColorTransform.alphaMultiplier;
+									tempColorTransform.redOffset = color.r * worldColorTransform.redMultiplier + worldColorTransform.redOffset;
+									tempColorTransform.greenOffset = color.g * worldColorTransform.greenMultiplier + worldColorTransform.greenOffset;
+									tempColorTransform.blueOffset = color.b * worldColorTransform.blueMultiplier + worldColorTransform.blueOffset;
+									// the bitmap is opaque already, and the alpha of the fill is applied below
+									tempColorTransform.alphaOffset = worldColorTransform.alphaOffset;
 									renderer.applyAlpha((color.a / 0xFF) * graphics.__owner.__worldAlpha);
 									renderer.applyColorTransform(tempColorTransform);
 									#else
@@ -1137,10 +1185,16 @@ class Context3DGraphics
 								renderer.applyBitmapData(blankBitmapData, true, repeat);
 								#if lime
 								var color:ARGB = (fill : ARGB);
-								tempColorTransform.redOffset = color.r;
-								tempColorTransform.greenOffset = color.g;
-								tempColorTransform.blueOffset = color.b;
-								tempColorTransform.__combine(graphics.__owner.__worldColorTransform);
+								var worldColorTransform = graphics.__owner.__worldColorTransform;
+								tempColorTransform.redMultiplier = worldColorTransform.redMultiplier;
+								tempColorTransform.greenMultiplier = worldColorTransform.greenMultiplier;
+								tempColorTransform.blueMultiplier = worldColorTransform.blueMultiplier;
+								tempColorTransform.alphaMultiplier = worldColorTransform.alphaMultiplier;
+								tempColorTransform.redOffset = color.r * worldColorTransform.redMultiplier + worldColorTransform.redOffset;
+								tempColorTransform.greenOffset = color.g * worldColorTransform.greenMultiplier + worldColorTransform.greenOffset;
+								tempColorTransform.blueOffset = color.b * worldColorTransform.blueMultiplier + worldColorTransform.blueOffset;
+								// the bitmap is opaque already, and the alpha of the fill is applied below
+								tempColorTransform.alphaOffset = worldColorTransform.alphaOffset;
 								renderer.applyAlpha((color.a / 0xFF) * graphics.__owner.__worldAlpha);
 								renderer.applyColorTransform(tempColorTransform);
 								#else

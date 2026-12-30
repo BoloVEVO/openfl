@@ -7,6 +7,7 @@ import openfl.events.EventPhase;
 import utest.Assert;
 import utest.Test;
 
+@:access(openfl.events.Event)
 class EventDispatcherTest extends Test
 {
 	public function test_new_()
@@ -427,5 +428,121 @@ class EventDispatcherTest extends Test
 		var result = dispatcher.dispatchEvent(event);
 		// not successful because preventDefault() was called
 		Assert.isFalse(result);
+	}
+
+	public function test_redispatchEventFromListener()
+	{
+		var eventType = "myCustomEvent";
+
+		var event1a:Event = null;
+		var event1b:Event = null;
+		var event2:Event = null;
+		var dispatcher1 = new EventDispatcher();
+		var dispatcher2 = new EventDispatcher();
+		dispatcher1.addEventListener(eventType, function(event:Event):Void
+		{
+			event1a = event;
+			Assert.isNull(event1b);
+			Assert.isNull(event2);
+
+			// set these flags because they need to be cleared when redispatched
+			event1a.preventDefault();
+			event1a.stopPropagation();
+			dispatcher2.dispatchEvent(event1a);
+		});
+		dispatcher1.addEventListener(eventType, function(event:Event):Void
+		{
+			event1b = event;
+			Assert.equals(event1a, event1b);
+			Assert.notNull(event2);
+			Assert.notEquals(event2, event1b);
+
+			// this listener is called after the redispatch
+			// make sure that no properties were affected by the redispatch
+			Assert.equals(eventType, event1b.type);
+			Assert.equals(dispatcher1, event1b.target);
+			Assert.equals(dispatcher1, event1b.currentTarget);
+			Assert.equals(EventPhase.AT_TARGET, event1b.eventPhase);
+			Assert.isTrue(event1b.bubbles);
+			Assert.isTrue(event1b.cancelable);
+			Assert.isTrue(event1b.isDefaultPrevented());
+			#if !flash
+			Assert.isTrue(event1b.__isCanceled);
+			#end
+		});
+		dispatcher2.addEventListener(eventType, function(event:Event):Void
+		{
+			event2 = event;
+
+			Assert.notEquals(event1a, event2);
+			Assert.isNull(event1b);
+
+			Assert.equals(eventType, event2.type);
+			Assert.equals(dispatcher2, event2.target);
+			Assert.equals(dispatcher2, event2.currentTarget);
+			Assert.equals(EventPhase.AT_TARGET, event2.eventPhase);
+			Assert.isTrue(event2.bubbles);
+			Assert.isTrue(event2.cancelable);
+			Assert.isFalse(event2.isDefaultPrevented());
+			#if !flash
+			Assert.isFalse(event2.__isCanceled);
+			#end
+		});
+		var event = new Event(eventType, true, true);
+		var result = dispatcher1.dispatchEvent(event);
+		// the original dispatch is cancelled, so expect false
+		// the redispatch is not cancelled, and should not affect the first
+		Assert.isFalse(result);
+
+		Assert.notNull(event1a);
+		Assert.notNull(event1b);
+		Assert.notNull(event2);
+	}
+
+	public function test_redispatchEventWithoutClone()
+	{
+		var results:Array<String> = [];
+		var target:EventDispatcher = null;
+		function hear(event:Event):Void
+		{
+			var isOwn = #if (haxe_ver >= 4.2) Std.isOfType #else Std.is #end (event, NumberEvent);
+			results.push(isOwn + " " + (isOwn ? cast(event, NumberEvent).number : -1) + " " + (event.target == target));
+		}
+
+		for (dispatcher in ([new EventDispatcher(), new openfl.display.Sprite()] : Array<EventDispatcher>))
+		{
+			results = [];
+			target = dispatcher;
+			dispatcher.addEventListener("number", hear);
+			var first = new EventDispatcher();
+			first.addEventListener("number", function(event) dispatcher.dispatchEvent(event));
+			first.dispatchEvent(new NumberEvent(3));
+			// A program that casts the event to its class needs it to be one. Flash dispatches a plain Event
+			Assert.equals(#if flash "false -1 true" #else "true 3 true" #end, results.join(","));
+
+			// An event that clones itself is cloned
+			results = [];
+			var event = new NumberEvent(4);
+			event.isCloned = true;
+			first.dispatchEvent(event);
+			Assert.equals("true 104 true", results.join(","));
+		}
+	}
+}
+
+class NumberEvent extends Event
+{
+	public var isCloned:Bool = false;
+	public var number:Int;
+
+	public function new(number:Int)
+	{
+		super("number");
+		this.number = number;
+	}
+
+	override public function clone():Event
+	{
+		return isCloned ? new NumberEvent(number + 100) : super.clone();
 	}
 }

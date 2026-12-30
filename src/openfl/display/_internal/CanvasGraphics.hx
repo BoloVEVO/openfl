@@ -43,6 +43,8 @@ class CanvasGraphics
 	private static var allowSmoothing:Bool;
 	private static var bitmapRepeat:Bool;
 	private static var bounds:Rectangle;
+	private static var renderOrHitTestReader:DrawCommandReader = new DrawCommandReader(null);
+	private static var playCommandsReader:DrawCommandReader = new DrawCommandReader(null);
 	private static var fillCommands:DrawCommandBuffer = new DrawCommandBuffer();
 	private static var bitmapFill:BitmapData;
 	private static var fillScale9Bounds:Scale9GridBounds;
@@ -50,12 +52,18 @@ class CanvasGraphics
 	private static var hasFill:Bool;
 	private static var hasStroke:Bool;
 	private static var hitTesting:Bool;
+	private static var hitTestX:Float;
+	private static var hitTestY:Float;
+	// whether a part of the stroke that is finished, and no longer in the path, was hit
+	private static var hitTestStroke:Bool;
 	private static var inversePendingMatrix:Matrix;
 	private static var pendingMatrix:Matrix;
+	private static var pendingMatrixCopy:Matrix = new Matrix();
 	private static var strokeCommands:DrawCommandBuffer = new DrawCommandBuffer();
 	private static var strokePattern:#if (js && html5) CanvasPattern #else Dynamic #end;
 	private static var bitmapStroke:BitmapData;
 	private static var bitmapStrokeMatrix:Matrix;
+	private static var bitmapStrokeMatrixCopy:Matrix = new Matrix();
 	private static var strokeScale9Bounds:Scale9GridBounds;
 	@SuppressWarnings("checkstyle:Dynamic") private static var windingRule:#if (js && html5) CanvasWindingRule #else Dynamic #end;
 	private static var worldAlpha:Float;
@@ -72,6 +80,14 @@ class CanvasGraphics
 		hitTestContext = Browser.supported ? hitTestCanvas.getContext("2d") : null;
 	}
 	#end
+
+	// A DrawCommandReader gives the matrices of all commands in one object, which the next command changes
+	private static function copyMatrix(matrix:Matrix, copy:Matrix):Matrix
+	{
+		if (matrix == null) return null;
+		copy.copyFrom(matrix);
+		return copy;
+	}
 
 	private static function closePath(strokeBefore:Bool = false):Void
 	{
@@ -125,7 +141,14 @@ class CanvasGraphics
 			}
 		}
 
-		context.stroke();
+		if (!hitTesting)
+		{
+			context.stroke();
+		}
+		else if ((context : Dynamic).isPointInStroke(hitTestX, hitTestY))
+		{
+			hitTestStroke = true;
+		}
 
 		if (strokeBefore)
 		{
@@ -139,7 +162,7 @@ class CanvasGraphics
 	@SuppressWarnings("checkstyle:Dynamic")
 	private static function createBitmapFill(bitmap:BitmapData, bitmapRepeat:Bool, smooth:Bool):#if (js && html5) CanvasPattern #else Dynamic #end
 	{
-		#if (js && html5)
+		#if (js && html5 && lime)
 		ImageCanvasUtil.convertToCanvas(bitmap.image);
 		setSmoothing(smooth);
 		// flash extends the pixels on the edges to fill any remaining space,
@@ -151,9 +174,34 @@ class CanvasGraphics
 		#end
 	}
 
+	#if (js && html5)
+	private static function addColorStops(gradient:CanvasGradient, colors:Array<Int>, alphas:Array<Float>, ratios:Array<Int>):Void
+	{
+		var ended = false;
+
+		for (i in 0...colors.length)
+		{
+			var ratio = ratios[i] / 0xFF;
+			if (ratio < 0) ratio = 0;
+			else if (ratio > 1) ratio = 1;
+
+			// In Flash, a gradient ends with the first stop at ratio 255: the ones after it never show,
+			// while a canvas would pad with the last one
+			if (ratio == 1)
+			{
+				if (ended) continue;
+				ended = true;
+			}
+
+			gradient.addColorStop(ratio, getRGBA(colors[i], alphas[i]));
+		}
+	}
+	#end
+
 	@SuppressWarnings("checkstyle:Dynamic")
 	private static function createGradientPattern(type:GradientType, colors:Array<Int>, alphas:Array<Float>, ratios:Array<Int>, matrix:Matrix,
-			spreadMethod:SpreadMethod, interpolationMethod:InterpolationMethod, focalPointRatio:Float):#if (js && html5) CanvasPattern #else Void #end
+			spreadMethod:SpreadMethod, interpolationMethod:InterpolationMethod, focalPointRatio:Float,
+			isStroke:Bool = false):#if (js && html5) CanvasPattern #else Void #end
 	{
 		#if (js && html5)
 		var gradientFill:CanvasGradient = null,
@@ -174,21 +222,17 @@ class CanvasGraphics
 			case RADIAL:
 				focalPointRatio = focalPointRatio > 1.0 ? 1.0 : focalPointRatio < -1.0 ? -1.0 : focalPointRatio;
 
-				// focal center
+				// the centre of the gradient's circle and the ends of its two radii, where the shape is drawn
 				point = Point.__pool.get();
-				point.x = focalPointRatio * 819.2;
-				point.y = 0.0;
+				point.setTo(0.0, 0.0);
 				matrix.__transformPoint(point);
 
-				// center
 				point2 = Point.__pool.get();
-				point2.setTo(0.0, 0.0);
+				point2.setTo(819.2, 0.0);
 				matrix.__transformPoint(point2);
 
-				// end
 				var point3 = Point.__pool.get();
-				point3.x = 819.2;
-				point3.y = 0.0;
+				point3.setTo(0.0, 819.2);
 				matrix.__transformPoint(point3);
 
 				var scale9Grid:Rectangle = graphics.__owner.__scale9Grid;
@@ -201,47 +245,43 @@ class CanvasGraphics
 				#end
 				if (hasScale9Grid)
 				{
-					point.x = bounds.x
-						+ toScale9Position(point.x - bounds.x, scale9Grid.x - bounds.x, scale9Grid.width, bounds.width, graphics.__owner.scaleX);
-					point.y = bounds.y
-						+ toScale9Position(point.y - bounds.y, scale9Grid.y - bounds.y, scale9Grid.height, bounds.height, graphics.__owner.scaleY);
-					point2.x = bounds.x
-						+ toScale9Position(point2.x - bounds.x, scale9Grid.x - bounds.x, scale9Grid.width, bounds.width, graphics.__owner.scaleX);
-					point2.y = bounds.y
-						+ toScale9Position(point2.y - bounds.y, scale9Grid.y - bounds.y, scale9Grid.height, bounds.height, graphics.__owner.scaleY);
-					point3.x = bounds.x
-						+ toScale9Position(point3.x - bounds.x, scale9Grid.x - bounds.x, scale9Grid.width, bounds.width, graphics.__owner.scaleX);
-					point3.y = bounds.y
-						+ toScale9Position(point3.y - bounds.y, scale9Grid.y - bounds.y, scale9Grid.height, bounds.height, graphics.__owner.scaleY);
+					toScale9Point(point, scale9Grid);
+					toScale9Point(point2, scale9Grid);
+					toScale9Point(point3, scale9Grid);
 				}
 
-				var dx = point3.x - point2.x;
-				var dy = point3.y - point2.y;
+				var dx = point2.x - point.x;
+				var dy = point2.y - point.y;
+				var gradientMatrix = new Matrix(dx / 819.2, dy / 819.2, (point3.x - point.x) / 819.2, (point3.y - point.y) / 819.2, point.x, point.y);
+				var isDegenerate = gradientMatrix.a * gradientMatrix.d - gradientMatrix.b * gradientMatrix.c == 0;
 
-				Point.__pool.release(point3);
-
-				// canvas can't draw ellipical radial gradients; they must be
-				// circular. in other words, the same radius in both directions.
-				// we basically take the average and use that. not ideal, but
-				// probably as close as we can get to flash.
-				var radius = Math.sqrt(dx * dx + dy * dy);
-
-				gradientFill = context.createRadialGradient(point.x, point.y, 0.0, point2.x, point2.y, radius);
-
-				pendingMatrix = null;
-				inversePendingMatrix = null;
-
-				for (i in 0...colors.length)
+				if (!isStroke && !isDegenerate)
 				{
-					ratio = ratios[i] / 0xFF;
-					if (ratio < 0) ratio = 0;
-					else if (ratio > 1) ratio = 1;
-
-					gradientFill.addColorStop(ratio, getRGBA(colors[i], alphas[i]));
+					// As in Flash, a matrix scaled more on one axis gives an ellipse, which a canvas gradient cannot be:
+					// it is made as a circle in its own space, and the fill is drawn through the matrix that leads there.
+					// With a scale9Grid, that matrix maps the centre and the two radii where they are drawn.
+					gradientFill = context.createRadialGradient(focalPointRatio * 819.2, 0.0, 0.0, 0.0, 0.0, 819.2);
+					pendingMatrix = gradientMatrix;
+					inversePendingMatrix = gradientMatrix.clone();
+					inversePendingMatrix.invert();
+				}
+				else
+				{
+					// A stroke cannot be drawn through the matrix, which would change its thickness too: it gets a circle.
+					// So does a degenerate matrix, whose circle is as good as a point, its last colour all around it.
+					var radius = isDegenerate ? 0.001 : Math.sqrt(dx * dx + dy * dy);
+					var focalX = isDegenerate ? point.x : point.x + dx * focalPointRatio;
+					var focalY = isDegenerate ? point.y : point.y + dy * focalPointRatio;
+					gradientFill = context.createRadialGradient(focalX, focalY, 0.0, point.x, point.y, radius);
+					pendingMatrix = null;
+					inversePendingMatrix = null;
 				}
 
-				if (point != null) Point.__pool.release(point);
-				if (point2 != null) Point.__pool.release(point2);
+				addColorStops(gradientFill, colors, alphas, ratios);
+
+				Point.__pool.release(point);
+				Point.__pool.release(point2);
+				Point.__pool.release(point3);
 				if (releaseMatrix) Matrix.__pool.release(matrix);
 
 				return cast(gradientFill);
@@ -295,14 +335,7 @@ class CanvasGraphics
 					pendingMatrix = null;
 					inversePendingMatrix = null;
 
-					for (i in 0...colors.length)
-					{
-						ratio = ratios[i] / 0xFF;
-						if (ratio < 0) ratio = 0;
-						else if (ratio > 1) ratio = 1;
-
-						gradientFill.addColorStop(ratio, getRGBA(colors[i], alphas[i]));
-					}
+					addColorStops(gradientFill, colors, alphas, ratios);
 
 					if (point != null) Point.__pool.release(point);
 					if (point2 != null) Point.__pool.release(point2);
@@ -735,6 +768,12 @@ class CanvasGraphics
 		#end
 	}
 
+	private static function toScale9Point(point:Point, scale9Grid:Rectangle):Void
+	{
+		point.x = bounds.x + toScale9Position(point.x - bounds.x, scale9Grid.x - bounds.x, scale9Grid.width, bounds.width, graphics.__owner.scaleX);
+		point.y = bounds.y + toScale9Position(point.y - bounds.y, scale9Grid.y - bounds.y, scale9Grid.height, bounds.height, graphics.__owner.scaleY);
+	}
+
 	private static function toScale9Position(pos:Float, scale9Start:Float, scale9Center:Float, unscaledSize:Float, scale:Float):Float
 	{
 		if (scale == 0.0)
@@ -867,6 +906,10 @@ class CanvasGraphics
 			x = px;
 			y = py;
 
+			hitTestX = x;
+			hitTestY = y;
+			hitTestStroke = false;
+
 			var cacheCanvas = graphics.__canvas;
 			var cacheContext = graphics.__context;
 			graphics.__canvas = hitTestCanvas;
@@ -885,7 +928,9 @@ class CanvasGraphics
 
 			windingRule = CanvasWindingRule.EVENODD;
 
-			var data = new DrawCommandReader(graphics.__commands);
+			var data = renderOrHitTestReader;
+			data.reset();
+			data.buffer = graphics.__commands;
 
 			for (type in graphics.__commands.types)
 			{
@@ -914,7 +959,7 @@ class CanvasGraphics
 					case LINE_STYLE:
 						endStroke();
 
-						if (hasStroke && (context : Dynamic).isPointInStroke(x, y))
+						if (hitTestStroke || (hasStroke && (context : Dynamic).isPointInStroke(x, y)))
 						{
 							data.destroy();
 							graphics.__canvas = cacheCanvas;
@@ -950,7 +995,7 @@ class CanvasGraphics
 
 						endStroke();
 
-						if (hasStroke && (context : Dynamic).isPointInStroke(x, y))
+						if (hitTestStroke || (hasStroke && (context : Dynamic).isPointInStroke(x, y)))
 						{
 							data.destroy();
 							graphics.__canvas = cacheCanvas;
@@ -976,7 +1021,7 @@ class CanvasGraphics
 
 						endStroke();
 
-						if (hasStroke && (context : Dynamic).isPointInStroke(x, y))
+						if (hitTestStroke || (hasStroke && (context : Dynamic).isPointInStroke(x, y)))
 						{
 							data.destroy();
 							graphics.__canvas = cacheCanvas;
@@ -1060,7 +1105,7 @@ class CanvasGraphics
 				endStroke();
 			}
 
-			if (hasStroke && (context : Dynamic).isPointInStroke(x, y))
+			if (hitTestStroke || (hasStroke && (context : Dynamic).isPointInStroke(x, y)))
 			{
 				hitTest = true;
 			}
@@ -1174,7 +1219,9 @@ class CanvasGraphics
 			}
 		}
 
-		var data = new DrawCommandReader(commands);
+		var data = playCommandsReader;
+		data.reset();
+		data.buffer = commands;
 
 		var r:Int;
 		var g:Int;
@@ -1194,6 +1241,10 @@ class CanvasGraphics
 			{
 				case CUBIC_CURVE_TO:
 					var c = data.readCubicCurveTo();
+					if (!hasPath && !setStart)
+					{
+						context.moveTo(-offsetX, -offsetY);
+					}
 					hasPath = true;
 
 					if (hasScale9Grid)
@@ -1238,6 +1289,10 @@ class CanvasGraphics
 
 				case CURVE_TO:
 					var c = data.readCurveTo();
+					if (!hasPath && !setStart)
+					{
+						context.moveTo(-offsetX, -offsetY);
+					}
 					hasPath = true;
 
 					if (hasScale9Grid)
@@ -1317,6 +1372,10 @@ class CanvasGraphics
 
 				case LINE_TO:
 					var c = data.readLineTo();
+					if (!hasPath && !setStart)
+					{
+						context.moveTo(-offsetX, -offsetY);
+					}
 					hasPath = true;
 
 					if (hasScale9Grid)
@@ -1497,7 +1556,7 @@ class CanvasGraphics
 					}
 
 					strokePattern = createGradientPattern(c.type, c.colors, c.alphas, c.ratios, c.matrix, c.spreadMethod, c.interpolationMethod,
-						c.focalPointRatio);
+						c.focalPointRatio, true);
 					context.strokeStyle = strokePattern;
 
 					setSmoothing(true);
@@ -1529,7 +1588,7 @@ class CanvasGraphics
 						strokePattern = createBitmapFill(c.bitmap, c.repeat, c.smooth);
 						context.strokeStyle = strokePattern;
 						bitmapStroke = c.bitmap;
-						bitmapStrokeMatrix = c.matrix;
+						bitmapStrokeMatrix = copyMatrix(c.matrix, bitmapStrokeMatrixCopy);
 					}
 					else
 					{
@@ -1584,8 +1643,8 @@ class CanvasGraphics
 
 					if (c.matrix != null)
 					{
-						pendingMatrix = c.matrix;
-						inversePendingMatrix = c.matrix.clone();
+						pendingMatrix = copyMatrix(c.matrix, pendingMatrixCopy);
+						inversePendingMatrix = pendingMatrix.clone();
 						inversePendingMatrix.invert();
 					}
 					else
@@ -2161,11 +2220,12 @@ class CanvasGraphics
 							inverseScaleX = 1.0 / scaleX;
 							inverseScaleY = 1.0 / scaleY;
 
-							var remX = fillScale9Bounds.unscaledMinX % bitmapFill.width;
-							var remY = fillScale9Bounds.unscaledMinY % bitmapFill.height;
+							// the scale9 bounds start at the bounds of the graphics, and the bitmap at 0, 0
+							var remX = (fillScale9Bounds.unscaledMinX + bounds.x) % bitmapFill.width;
+							var remY = (fillScale9Bounds.unscaledMinY + bounds.y) % bitmapFill.height;
 
-							var adjustedRemX = (fillScale9Bounds.scale9MinX % (bitmapFill.width * scaleX)) / scaleX;
-							var adjustedRemY = (fillScale9Bounds.scale9MinY % (bitmapFill.height * scaleY)) / scaleY;
+							var adjustedRemX = ((fillScale9Bounds.scale9MinX + bounds.x) % (bitmapFill.width * scaleX)) / scaleX;
+							var adjustedRemY = ((fillScale9Bounds.scale9MinY + bounds.y) % (bitmapFill.height * scaleY)) / scaleY;
 
 							var translateX = adjustedRemX - remX;
 							var translateY = adjustedRemY - remY;
@@ -2328,7 +2388,9 @@ class CanvasGraphics
 
 			windingRule = CanvasWindingRule.EVENODD;
 
-			var data = new DrawCommandReader(graphics.__commands);
+			var data = renderOrHitTestReader;
+			data.reset();
+			data.buffer = graphics.__commands;
 
 			for (type in graphics.__commands.types)
 			{
@@ -2630,7 +2692,9 @@ class CanvasGraphics
 			var offsetX = 0;
 			var offsetY = 0;
 
-			var data = new DrawCommandReader(graphics.__commands);
+			var data = renderOrHitTestReader;
+			data.reset();
+			data.buffer = graphics.__commands;
 
 			for (type in graphics.__commands.types)
 			{

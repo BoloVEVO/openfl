@@ -13,6 +13,7 @@ import openfl.geom.Point;
 import utest.Assert;
 import utest.Test;
 
+@:access(openfl.events.Event)
 class DisplayObjectContainerTest extends Test
 {
 	public function test_addChild()
@@ -896,6 +897,77 @@ class DisplayObjectContainerTest extends Test
 		parentSprite.parent.removeChild(parentSprite);
 	}
 
+	public function test_stoppedEventReachesTheNextTarget()
+	{
+		var parentSprite = new Sprite();
+		var childSprite = new Sprite();
+		var otherSprite = new Sprite();
+		parentSprite.addChild(childSprite);
+		parentSprite.addChild(otherSprite);
+
+		var eventType = "myCustomEvent";
+		var dispatchedToChild = 0;
+		var dispatchedToOther = 0;
+		childSprite.addEventListener(eventType, function(event:Event):Void
+		{
+			dispatchedToChild++;
+			event.stopPropagation();
+		});
+		otherSprite.addEventListener(eventType, function(event:Event):Void
+		{
+			dispatchedToOther++;
+		});
+
+		// the event was stopped at the end of the first dispatch, which says nothing about the next ones
+		var event = new Event(eventType, true, true);
+		childSprite.dispatchEvent(event);
+		childSprite.dispatchEvent(event);
+		otherSprite.dispatchEvent(event);
+
+		Assert.equals(2, dispatchedToChild);
+		Assert.equals(1, dispatchedToOther);
+	}
+
+	public function test_addedToStageReachesChildrenWhenAParentStopsIt()
+	{
+		if (Lib.current == null || Lib.current.stage == null)
+		{
+			Assert.pass("Skipping ADDED_TO_STAGE with stopPropagation()");
+			return;
+		}
+
+		var reached:Array<String> = [];
+		var parentSprite = new Sprite();
+		var childSprite = new Sprite();
+		var grandChildSprite = new Sprite();
+		parentSprite.addChild(childSprite);
+		childSprite.addChild(grandChildSprite);
+
+		for (type in [Event.ADDED_TO_STAGE, Event.REMOVED_FROM_STAGE])
+		{
+			parentSprite.addEventListener(type, function(event:Event):Void
+			{
+				reached.push("parent");
+				event.stopPropagation();
+			});
+			childSprite.addEventListener(type, function(event:Event):Void
+			{
+				reached.push("child");
+			});
+			grandChildSprite.addEventListener(type, function(event:Event):Void
+			{
+				reached.push("grandchild");
+			});
+		}
+
+		Lib.current.addChild(parentSprite);
+		Assert.equals("parent,child,grandchild", reached.join(","));
+
+		reached = [];
+		Lib.current.removeChild(parentSprite);
+		Assert.equals("parent,child,grandchild", reached.join(","));
+	}
+
 	public function test_dispatchEventWithStopPropagationInCapturingPhase()
 	{
 		if (Lib.current == null || Lib.current.stage == null)
@@ -1549,5 +1621,429 @@ class DisplayObjectContainerTest extends Test
 		Assert.isFalse(result);
 
 		parentSprite.parent.removeChild(parentSprite);
+	}
+
+	// if any of these methods are overridden, the overrides should not be
+	// called for things that happen internally.
+	public function test_overrideDisplayListMethods()
+	{
+		var sprite = new SpriteWithCallCounts();
+		sprite.addChild(new Sprite());
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		sprite.addChildAt(new Sprite(), 0);
+
+		Assert.equals(0, sprite.addChildCallCount);
+		Assert.equals(1, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		var child = new Sprite();
+		sprite.addChild(child);
+		sprite.removeChild(child);
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(1, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		sprite.addChild(new Sprite());
+		sprite.removeChildAt(0);
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(1, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		sprite.addChild(new Sprite());
+		sprite.removeChildren();
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(1, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		sprite.addChild(new Sprite());
+		var numChildren:Int = sprite.numChildren;
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(1, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		sprite.addChild(new Sprite());
+		sprite.getChildAt(0);
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(1, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		var child = new Sprite();
+		child.name = "abc";
+		sprite.addChild(child);
+		sprite.getChildByName("abc");
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(1, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		var child1 = new Sprite();
+		var child2 = new Sprite();
+		sprite.addChild(child1);
+		sprite.addChild(child2);
+		sprite.setChildIndex(child1, 1);
+
+		Assert.equals(2, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(1, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		var child1 = new Sprite();
+		var child2 = new Sprite();
+		sprite.addChild(child1);
+		sprite.addChild(child2);
+		sprite.swapChildren(child1, child2);
+
+		Assert.equals(2, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(1, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		var child1 = new Sprite();
+		var child2 = new Sprite();
+		sprite.addChild(child1);
+		sprite.addChild(child2);
+		sprite.swapChildrenAt(0, 1);
+
+		Assert.equals(2, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(1, sprite.swapChildrenAtCallCount);
+		Assert.equals(0, sprite.containsCallCount);
+
+		var sprite = new SpriteWithCallCounts();
+		var child = new Sprite();
+		sprite.addChild(child);
+		sprite.contains(child);
+
+		Assert.equals(1, sprite.addChildCallCount);
+		Assert.equals(0, sprite.addChildAtCallCount);
+		Assert.equals(0, sprite.removeChildCallCount);
+		Assert.equals(0, sprite.removeChildAtCallCount);
+		Assert.equals(0, sprite.removeChildrenCallCount);
+		Assert.equals(0, sprite.numChildrenCallCount);
+		Assert.equals(0, sprite.getChildAtCallCount);
+		Assert.equals(0, sprite.getChildByNameCallCount);
+		Assert.equals(0, sprite.setChildIndexCallCount);
+		Assert.equals(0, sprite.swapChildrenCallCount);
+		Assert.equals(0, sprite.swapChildrenAtCallCount);
+		Assert.equals(1, sprite.containsCallCount);
+	}
+
+	// there's a similar test for EventDispatcher
+	// this one also covers bubbling
+	public function test_redispatchEventFromListener()
+	{
+		var eventType = "myCustomEvent";
+
+		var event1a:Event = null;
+		var event1b:Event = null;
+		var event1c:Event = null;
+		var event2a:Event = null;
+		var event2b:Event = null;
+		var container1 = new Sprite();
+		var container2 = new Sprite();
+		var dispatcher1 = new Sprite();
+		container1.addChild(dispatcher1);
+		var dispatcher2 = new Sprite();
+		container2.addChild(dispatcher2);
+		dispatcher1.addEventListener(eventType, function(event:Event):Void
+		{
+			event1a = event;
+			// set these flags because they need to be cleared when redispatched
+			event1a.preventDefault();
+			event1a.stopPropagation();
+			dispatcher2.dispatchEvent(event1a);
+		});
+		dispatcher1.addEventListener(eventType, function(event:Event):Void
+		{
+			event1b = event;
+			Assert.equals(event1a, event1b);
+			Assert.notNull(event2a);
+			Assert.notEquals(event2a, event1b);
+
+			// this listener is called after the redispatch
+			// make sure that no properties were affected by the redispatch
+			Assert.equals(eventType, event1b.type);
+			Assert.equals(dispatcher1, event1b.target);
+			Assert.equals(dispatcher1, event1b.currentTarget);
+			Assert.equals(EventPhase.AT_TARGET, event1b.eventPhase);
+			Assert.isTrue(event1b.bubbles);
+			Assert.isTrue(event1b.cancelable);
+			Assert.isTrue(event1b.isDefaultPrevented());
+			#if !flash
+			Assert.isTrue(event1b.__isCanceled);
+			#end
+		});
+		container1.addEventListener(eventType, function(event:Event):Void
+		{
+			event1c = event;
+		});
+		dispatcher2.addEventListener(eventType, function(event:Event):Void
+		{
+			event2a = event;
+
+			Assert.notEquals(event1a, event2a);
+			Assert.isNull(event1b);
+			Assert.isNull(event2b);
+
+			Assert.equals(eventType, event2a.type);
+			Assert.equals(dispatcher2, event2a.target);
+			Assert.equals(dispatcher2, event2a.currentTarget);
+			Assert.equals(EventPhase.AT_TARGET, event2a.eventPhase);
+			Assert.isTrue(event2a.bubbles);
+			Assert.isTrue(event2a.cancelable);
+			Assert.isFalse(event2a.isDefaultPrevented());
+			#if !flash
+			Assert.isFalse(event2a.__isCanceled);
+			#end
+		});
+		container2.addEventListener(eventType, function(event:Event):Void
+		{
+			event2b = event;
+
+			Assert.notEquals(event1a, event2b);
+			Assert.isNull(event1b);
+			Assert.equals(event2a, event2b);
+
+			Assert.equals(eventType, event2b.type);
+			Assert.equals(dispatcher2, event2b.target);
+			Assert.equals(container2, event2b.currentTarget);
+			Assert.equals(EventPhase.BUBBLING_PHASE, event2b.eventPhase);
+			Assert.isTrue(event2b.bubbles);
+			Assert.isTrue(event2b.cancelable);
+			Assert.isFalse(event2b.isDefaultPrevented());
+			#if !flash
+			Assert.isFalse(event2b.__isCanceled);
+			#end
+		});
+		var event = new Event(eventType, true, true);
+		var result = dispatcher1.dispatchEvent(event);
+		// the original dispatch is cancelled, so expect false
+		// the redispatch is not cancelled, and should not affect the first
+		Assert.isFalse(result);
+
+		Assert.notNull(event1a);
+		Assert.notNull(event1b);
+		Assert.isNull(event1c); // stopped propagation
+		Assert.notNull(event2a);
+		Assert.notNull(event2b);
+	}
+}
+
+class SpriteWithCallCounts extends Sprite
+{
+	public function new()
+	{
+		super();
+	}
+
+	public var numChildrenCallCount:Int = 0;
+
+	#if (flash && haxe_ver < 4.3) @:getter(numChildren) #else override #end private function get_numChildren():Int
+	{
+		numChildrenCallCount++;
+		return super.numChildren;
+	}
+
+	public var addChildCallCount:Int = 0;
+
+	override public function addChild(child:DisplayObject):DisplayObject
+	{
+		addChildCallCount++;
+		return super.addChild(child);
+	}
+
+	public var addChildAtCallCount:Int = 0;
+
+	override public function addChildAt(child:DisplayObject, index:Int):DisplayObject
+	{
+		addChildAtCallCount++;
+		return super.addChildAt(child, index);
+	}
+
+	public var removeChildCallCount:Int = 0;
+
+	override public function removeChild(child:DisplayObject):DisplayObject
+	{
+		removeChildCallCount++;
+		return super.removeChild(child);
+	}
+
+	public var removeChildAtCallCount:Int = 0;
+
+	override public function removeChildAt(index:Int):DisplayObject
+	{
+		removeChildAtCallCount++;
+		return super.removeChildAt(index);
+	}
+
+	public var removeChildrenCallCount:Int = 0;
+
+	override public function removeChildren(beginIndex:Int = 0, endIndex:Int = 0x7FFFFFFF):Void
+	{
+		removeChildrenCallCount++;
+		return super.removeChildren(beginIndex, endIndex);
+	}
+
+	public var getChildAtCallCount:Int = 0;
+
+	override public function getChildAt(index:Int):DisplayObject
+	{
+		getChildAtCallCount++;
+		return super.getChildAt(index);
+	}
+
+	public var setChildIndexCallCount:Int = 0;
+
+	override public function setChildIndex(child:DisplayObject, index:Int):Void
+	{
+		setChildIndexCallCount++;
+		super.setChildIndex(child, index);
+	}
+
+	public var getChildByNameCallCount:Int = 0;
+
+	override public function getChildByName(name:String):DisplayObject
+	{
+		getChildByNameCallCount++;
+		return super.getChildByName(name);
+	}
+
+	public var swapChildrenCallCount:Int = 0;
+
+	override public function swapChildren(child1:DisplayObject, child2:DisplayObject):Void
+	{
+		swapChildrenCallCount++;
+		return super.swapChildren(child1, child2);
+	}
+
+	public var swapChildrenAtCallCount:Int = 0;
+
+	override public function swapChildrenAt(index1:Int, index2:Int):Void
+	{
+		swapChildrenAtCallCount++;
+		return super.swapChildrenAt(index1, index2);
+	}
+
+	public var containsCallCount:Int = 0;
+
+	override public function contains(child:DisplayObject):Bool
+	{
+		containsCallCount++;
+		return super.contains(child);
 	}
 }

@@ -358,7 +358,8 @@ class OpenGLRenderer extends DisplayObjectRenderer
 	{
 		__currentShaderBuffer = null;
 
-		if (__currentShader == shader) return;
+		// The shader may have been drawn by another window's renderer since, with its context
+		if (__currentShader == shader && (shader == null || shader.__context == __context3D)) return;
 
 		if (__currentShader != null)
 		{
@@ -538,9 +539,8 @@ class OpenGLRenderer extends DisplayObjectRenderer
 	{
 		if (shader != null)
 		{
-			// TODO: Change of GL context?
-
-			if (shader.__context == null)
+			// A shader can be drawn by the renderer of each window, so it takes this one's context
+			if (shader.__context != __context3D)
 			{
 				shader.__context = __context3D;
 				shader.__init();
@@ -557,9 +557,8 @@ class OpenGLRenderer extends DisplayObjectRenderer
 	{
 		if (shader != null)
 		{
-			// TODO: Change of GL context?
-
-			if (shader.__context == null)
+			// A shader can be drawn by the renderer of each window, so it takes this one's context
+			if (shader.__context != __context3D)
 			{
 				shader.__context = __context3D;
 				shader.__init();
@@ -576,9 +575,8 @@ class OpenGLRenderer extends DisplayObjectRenderer
 	{
 		if (shader != null)
 		{
-			// TODO: Change of GL context?
-
-			if (shader.__context == null)
+			// A shader can be drawn by the renderer of each window, so it takes this one's context
+			if (shader.__context != __context3D)
 			{
 				shader.__context = __context3D;
 				shader.__init();
@@ -1004,18 +1002,20 @@ class OpenGLRenderer extends DisplayObjectRenderer
 	{
 		if (clipRect != null)
 		{
-			var x = Math.ffloor(clipRect.x);
-			var y = Math.ffloor(clipRect.y);
-			var width = (clipRect.width > 0 ? Math.fceil(clipRect.right) - x : 0);
-			var height = (clipRect.height > 0 ? Math.fceil(clipRect.bottom) - y : 0);
+			// Every pixel that the rectangle touches, so that clipped neighbors leave no gap between them. The small
+			// amount keeps a rounding error from adding a pixel to an edge that is on a whole one
+			var x = Math.ffloor(clipRect.x + 0.001);
+			var y = Math.ffloor(clipRect.y + 0.001);
+			var width = clipRect.width > 0 ? Math.fceil(clipRect.right - 0.001) - x : 0;
+			var height = clipRect.height > 0 ? Math.fceil(clipRect.bottom - 0.001) - y : 0;
 			#if !openfl_dpi_aware
 			if (__context3D.__backBufferWantsBestResolution)
 			{
-				var uv = 1.5 / __pixelRatio;
-				x = clipRect.x / __pixelRatio;
-				y = clipRect.y / __pixelRatio;
-				width = (clipRect.width > 0 ? (clipRect.right / __pixelRatio) - x + uv : 0);
-				height = (clipRect.height > 0 ? (clipRect.bottom / __pixelRatio) - y + uv : 0);
+				// Context3D multiplies by the scale again, and drops the fraction, also of what is outside of the window
+				x = (x < 0 ? x - 0.01 : x + 0.01) / __pixelRatio;
+				y = (y < 0 ? y - 0.01 : y + 0.01) / __pixelRatio;
+				width = width > 0 ? (width + 0.01) / __pixelRatio : 0;
+				height = height > 0 ? (height + 0.01) / __pixelRatio : 0;
 			}
 			#end
 
@@ -1054,7 +1054,7 @@ class OpenGLRenderer extends DisplayObjectRenderer
 				__context3D.setBlendFactors(ONE, ONE);
 				__context3D.__setGLBlendEquation(__gl.FUNC_REVERSE_SUBTRACT);
 
-			#if desktop
+			#if (desktop || webassembly)
 			case DARKEN:
 				__context3D.setBlendFactors(ONE, ONE);
 				__context3D.__setGLBlendEquation(0x8007); // GL_MIN

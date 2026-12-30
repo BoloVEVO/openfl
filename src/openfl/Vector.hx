@@ -896,7 +896,7 @@ abstract Vector<T>(IVector<T>)
 		}
 	}
 
-	public function iterator():Iterator<Bool>
+	public inline function iterator():Iterator<Bool>
 	{
 		return cast __array.iterator();
 	}
@@ -1148,7 +1148,7 @@ abstract Vector<T>(IVector<T>)
 		}
 	}
 
-	public function iterator():Iterator<Float>
+	public inline function iterator():Iterator<Float>
 	{
 		return cast __array.iterator();
 	}
@@ -1405,7 +1405,7 @@ abstract Vector<T>(IVector<T>)
 		}
 	}
 
-	public function iterator():Iterator<Function>
+	public inline function iterator():Iterator<Function>
 	{
 		return cast __array.iterator();
 	}
@@ -1648,7 +1648,7 @@ abstract Vector<T>(IVector<T>)
 		}
 	}
 
-	public function iterator():Iterator<Int>
+	public inline function iterator():Iterator<Int>
 	{
 		return cast __array.iterator();
 	}
@@ -1901,7 +1901,7 @@ abstract Vector<T>(IVector<T>)
 		}
 	}
 
-	public function iterator():Iterator<T>
+	public inline function iterator():Iterator<T>
 	{
 		return cast __array.iterator();
 	}
@@ -2453,7 +2453,7 @@ abstract Vector<T>(VectorData<T>) from VectorData<T>
 		}
 	}
 
-	public static function ofArray<T>(a:Array<Dynamic>):VectorData<T>
+	public static function ofArray<T>(a:Array<T>):VectorData<T>
 	{
 		if (a == null) return null;
 
@@ -2490,11 +2490,15 @@ abstract Vector<T>(VectorData<T>) from VectorData<T>
 		}
 	}
 
-	public function push(x:T):Int
+	public function push(#if (haxe_ver >= 4.2)...items #else x:T #end):Int
 	{
 		if (!fixed)
 		{
+			#if (haxe_ver >= 4.2)
+			return untyped #if haxe4 js.Syntax.code #else __js__ #end ("Array.prototype.push.apply (this, arguments)");
+			#else
 			return untyped #if haxe4 js.Syntax.code #else __js__ #end ("Array.prototype.push.call (this, x)");
+			#end
 		}
 		else
 		{
@@ -2549,9 +2553,13 @@ abstract Vector<T>(VectorData<T>) from VectorData<T>
 
 	public function sort(f:T->T->Int):Void {}
 
-	public function splice(pos:Int, len:Int):VectorData<T>
+	public inline function splice(pos:Int, len:Int #if (haxe_ver >= 4.2), ...items #end):VectorData<T>
 	{
+		#if (haxe_ver >= 4.2)
+		return VectorData.ofArray(untyped #if haxe4 js.Syntax.code #else __js__ #end ("Array.prototype.splice.apply (this, arguments)"));
+		#else
 		return VectorData.ofArray(untyped #if haxe4 js.Syntax.code #else __js__ #end ("Array.prototype.splice.call (this, pos, len)"));
+		#end
 	}
 
 	public function toString():String
@@ -2559,11 +2567,15 @@ abstract Vector<T>(VectorData<T>) from VectorData<T>
 		return null;
 	}
 
-	public function unshift(x:T):Void
+	public function unshift(#if (haxe_ver >= 4.2)...items #else x:T #end):Void
 	{
 		if (!fixed)
 		{
+			#if (haxe_ver >= 4.2)
+			untyped #if haxe4 js.Syntax.code #else __js__ #end ("Array.prototype.unshift.apply (this, arguments)");
+			#else
 			untyped #if haxe4 js.Syntax.code #else __js__ #end ("Array.prototype.unshift.call (this, x)");
+			#end
 		}
 	}
 
@@ -2646,17 +2658,20 @@ abstract Vector<T>(VectorData<T>) from VectorData<T>
 	@:noCompletion private var index:Int;
 	@:noCompletion private var vector:Vector<T>;
 
+	#if !hl inline #end
 	public function new(vector:Vector<T>)
 	{
 		this.vector = vector;
 		index = -1;
 	}
 
+	#if !hl inline #end
 	public function hasNext():Bool
 	{
 		return index < vector.length - 1;
 	}
 
+	#if !hl inline #end
 	public function next():T
 	{
 		index++;
@@ -2904,17 +2919,20 @@ abstract Vector<T>(VectorData<T>)
 	@:noCompletion private var index:Int;
 	@:noCompletion private var vectorData:VectorData<T>;
 
+	#if !hl inline #end
 	public function new(data:VectorData<T>)
 	{
 		index = 0;
 		vectorData = data;
 	}
 
+	#if !hl inline #end
 	public function hasNext():Bool
 	{
 		return index < vectorData.length;
 	}
 
+	#if !hl inline #end
 	public function next():T
 	{
 		return vectorData[index++];

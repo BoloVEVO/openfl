@@ -218,6 +218,24 @@ class DictionaryTest extends Test
 		Assert.equals(500, count(weak.iterator()));
 	}
 
+	// The garbage collector never marks a class, which is no garbage either
+	public function testWeakKeysKeepClasses():Void
+	{
+		var byClass = new Dictionary<Class<Dynamic>, Int>(true);
+		var byObject = new Dictionary<{}, Int>(true);
+		byClass[DictionaryTest] = 1;
+		byClass[DictionaryTestKey] = 2;
+		byObject[cast DictionaryTestKey] = 3;
+
+		cpp.vm.Gc.run(true);
+		cpp.vm.Gc.run(true);
+
+		Assert.equals(2, count(byClass.iterator()));
+		Assert.equals(1, byClass[DictionaryTest]);
+		Assert.equals(2, byClass[DictionaryTestKey]);
+		Assert.equals(3, byObject[cast DictionaryTestKey]);
+	}
+
 	@:noinline private function fillWithFunctionsAndValues(weak:Dictionary<DictionaryTestAnyKey, Int>):Void
 	{
 		for (i in 0...100)
@@ -249,6 +267,25 @@ class DictionaryTest extends Test
 			count++;
 		return count;
 	}
+
+	#if (!flash && !openfljs)
+	public function test_asObjectMap()
+	{
+		// As with a Map: both are the same, and changes to one show in the other
+		var key = new DictionaryTestKey();
+		var dictionary = new Dictionary<DictionaryTestKey, Int>();
+		dictionary[key] = 1;
+
+		var map:haxe.ds.ObjectMap<DictionaryTestKey, Int> = dictionary;
+		Assert.equals(1, map.get(key));
+		var other = new DictionaryTestKey();
+		map.set(other, 2);
+		Assert.equals(2, dictionary[other]);
+
+		dictionary = map;
+		Assert.equals(1, dictionary[key]);
+	}
+	#end
 }
 
 private class DictionaryTestKey

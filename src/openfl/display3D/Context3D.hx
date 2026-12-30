@@ -257,7 +257,7 @@ import lime.math.Vector2;
 	@:noCompletion private static var __glMaxViewportDims:Int = -1;
 	@:noCompletion private static var __glTextureMaxAnisotropy:Int = -1;
 
-	@:noCompletion private var gl:#if lime WebGLRenderContext #else Dynamic #end;
+	@:noCompletion @:isVar private var gl(get, null):#if lime WebGLRenderContext #else Dynamic #end;
 	@:noCompletion private var __backBufferPixelRatio:Float;
 	@:noCompletion private var __backBufferAntiAlias:Int;
 	@:noCompletion private var __backBufferTexture:RectangleTexture;
@@ -627,38 +627,38 @@ import lime.math.Vector2;
 				var scaledWidth = wantsBestResolution ? width : Std.int(width * pixelRatio);
 				var scaledHeight = wantsBestResolution ? height : Std.int(height * pixelRatio);
 				#end
-				var vertexData = new Vector<Float>([
+				var vertexData:Array<Float> = [
 					scaledWidth,
 					scaledHeight,
-					0,
-					1,
-					1,
-					0,
+					0.0,
+					1.0,
+					1.0,
+					0.0,
 					scaledHeight,
-					0,
-					0,
-					1,
+					0.0,
+					0.0,
+					1.0,
 					scaledWidth,
-					0,
-					0,
-					1,
-					0,
-					0,
-					0,
-					0,
-					0,
+					0.0,
+					0.0,
+					1.0,
+					0.0,
+					0.0,
+					0.0,
+					0.0,
+					0.0,
 					0.0
-				]);
+				];
 
-				__stage3D.__vertexBuffer.uploadFromVector(vertexData, 0, 20);
+				__stage3D.__vertexBuffer.uploadFromArray(vertexData, 0, 20);
 
 				if (__stage3D.__indexBuffer == null)
 				{
 					__stage3D.__indexBuffer = createIndexBuffer(6);
 
-					var indexData = new Vector<UInt>([0, 1, 2, 2, 1, 3]);
+					var indexData:Array<UInt> = [0, 1, 2, 2, 1, 3];
 
-					__stage3D.__indexBuffer.uploadFromVector(indexData, 0, 6);
+					__stage3D.__indexBuffer.uploadFromArray(indexData, 0, 6);
 				}
 			}
 
@@ -1649,6 +1649,63 @@ import lime.math.Vector2;
 	}
 
 	/**
+		Sets the constant inputs for the shader programs.
+
+		Sets an array of constants to be accessed by a vertex or fragment shader
+		program. Constants set in Program3D are accessed within the shader programs as
+		constant registers. Each constant register is comprised of 4 floating point
+		values (x, y, z, w). Therefore every register requires 4 entries in the data
+		Vector. The number of registers that you can set for vertex program and
+		fragment program depends on the Context3DProfile.
+
+		@param	programType	The type of shader program, either
+		`Context3DProgramType.VERTEX` or `Context3DProgramType.FRAGMENT`.
+		@param	firstRegister	the index of the first constant register to set.
+		@param	data	the floating point constant values. There must be at least
+		`numRegisters` 4 elements in data.
+		@param	numRegisters	the number of constants to set. Specify -1, the default
+		value, to set enough registers to use all of the available data.
+		@throws	TypeError	Null Pointer Error: when data is `null`.
+		@throws	RangeError	Constant Register Out Of Bounds: when attempting to set more
+		than the maximum number of shader constant registers.
+		@throws	RangeError	Bad Input Size: When the number of elements in data is less
+		than `numRegisters*4`
+	**/
+	public function setProgramConstantsFromArray(programType:Context3DProgramType, firstRegister:Int, data:Array<Float>, numRegisters:Int = -1):Void
+	{
+		if (numRegisters == 0) return;
+
+		if (__state.program != null && __state.program.__format == GLSL) {}
+		else
+		{
+			if (numRegisters == -1)
+			{
+				numRegisters = (data.length >> 2);
+			}
+
+			var isVertex = (programType == VERTEX);
+			var dest = isVertex ? __vertexConstants : __fragmentConstants;
+			var source = data;
+
+			var sourceIndex = 0;
+			var destIndex = firstRegister * 4;
+
+			for (i in 0...numRegisters)
+			{
+				dest[destIndex++] = source[sourceIndex++];
+				dest[destIndex++] = source[sourceIndex++];
+				dest[destIndex++] = source[sourceIndex++];
+				dest[destIndex++] = source[sourceIndex++];
+			}
+
+			if (__state.program != null)
+			{
+				__state.program.__markDirty(isVertex, firstRegister, numRegisters);
+			}
+		}
+	}
+
+	/**
 		Sets the back rendering buffer as the render target. Subsequent calls to
 		`drawTriangles()` and `clear()` methods result in updates to the back buffer.
 		Use this method to resume normal rendering after using the
@@ -2018,7 +2075,7 @@ import lime.math.Vector2;
 
 	@:noCompletion private function __dispose():Void
 	{
-		driverInfo += " (Disposed)";
+		driverInfo = "Disposed";
 
 		if (__stage3D != null)
 		{
@@ -2199,7 +2256,10 @@ import lime.math.Vector2;
 		if (__state.renderToTexture != null)
 		{
 			if (#if openfl_disable_context_cache true #else __contextState.renderToTexture != __state.renderToTexture
-				|| __contextState.renderToTextureSurfaceSelector != __state.renderToTextureSurfaceSelector #end)
+				|| __contextState.renderToTextureSurfaceSelector != __state.renderToTextureSurfaceSelector
+				|| __contextState.renderToTextureDepthStencil != __state.renderToTextureDepthStencil
+				|| __contextState.renderToTextureAntiAlias != __state.renderToTextureAntiAlias
+				|| __contextState.__currentGLFramebuffer != __state.renderToTexture.__glFramebuffer #end)
 			{
 				var framebuffer = __state.renderToTexture.__getGLFramebuffer(__state.renderToTextureDepthStencil, __state.renderToTextureAntiAlias,
 					__state.renderToTextureSurfaceSelector);
@@ -2397,8 +2457,8 @@ import lime.math.Vector2;
 				}
 
 				#if (desktop && !html5)
-				// TODO: Cache?
-				gl.enable(gl.TEXTURE_2D);
+				// Shaders ignore this switch, and OpenGL has it for the first units only
+				if (i == 0) gl.enable(gl.TEXTURE_2D);
 				#end
 
 				__contextState.textures[i] = texture;
@@ -2441,11 +2501,6 @@ import lime.math.Vector2;
 
 					texture.__alphaTexture.__setSamplerState(samplerState);
 					gl.uniform1i(__state.program.__agalAlphaSamplerEnabled[i].location, 1);
-
-					#if (desktop && !html5)
-					// TODO: Cache?
-					gl.enable(gl.TEXTURE_2D);
-					#end
 				}
 				else
 				{
@@ -2633,6 +2688,18 @@ import lime.math.Vector2;
 
 			__present = true;
 		}
+	}
+
+	@:noCompletion private function get_gl():#if lime WebGLRenderContext #else Dynamic #end
+	{
+		#if (lime && (cpp || hl || neko))
+		// Used outside of its own window's render, its window's context is made current first
+		if (Stage.__contextStage != __stage && __stage != null)
+		{
+			__stage.__makeContextCurrent();
+		}
+		#end
+		return gl;
 	}
 
 	@:noCompletion private function __setGLBlend(enable:Bool):Void

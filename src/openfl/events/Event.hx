@@ -750,6 +750,7 @@ class Event
 	@:noCompletion private static var __pool:ObjectPool<Event> = new ObjectPool<Event>(function() return new Event(null), function(event) event.__init());
 	#end
 
+	@:noCompletion private var __dispatching:Bool;
 	@:noCompletion private var __isCanceled:Bool;
 	@:noCompletion private var __isCanceledNow:Bool;
 	@:noCompletion private var __preventDefault:Bool;
@@ -774,6 +775,7 @@ class Event
 		__isCanceled = false;
 		__isCanceledNow = false;
 		__preventDefault = false;
+		__dispatching = false;
 	}
 
 	/**
@@ -927,6 +929,14 @@ class Event
 		return __formatToString("Event", ["type", "bubbles", "cancelable"]);
 	}
 
+	// The clone, if the class of the event makes one of its own kind. Where it has no clone() of its own, Flash dispatches
+	// a plain Event that has none of its members. Here the event itself is dispatched again then.
+	@:noCompletion private function __cloneToRedispatch():Event
+	{
+		var event = clone();
+		return event != null && Type.getClass(event) == Type.getClass(this) ? event : this;
+	}
+
 	@:noCompletion private function __formatToString(className:String, parameters:Array<String>):String
 	{
 		// TODO: Make this a macro function, and handle at compile-time, with rest parameters?
@@ -963,6 +973,7 @@ class Event
 		__isCanceled = false;
 		__isCanceledNow = false;
 		__preventDefault = false;
+		__dispatching = false;
 	}
 }
 #else

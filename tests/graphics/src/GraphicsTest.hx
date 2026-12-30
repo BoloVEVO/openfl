@@ -4,14 +4,22 @@ import openfl.display.Bitmap;
 import openfl.display.BitmapData;
 import openfl.display.GradientType;
 import openfl.display.Graphics;
+import openfl.display.GraphicsBitmapFill;
+import openfl.display.GraphicsGradientFill;
 import openfl.display.Shape;
 import openfl.display.LineScaleMode;
 import openfl.display.JointStyle;
 import openfl.display.Sprite;
 import openfl.geom.Matrix;
+import openfl.Vector;
+import openfl.geom.Rectangle;
 import utest.Assert;
 import utest.Test;
+#if !flash
+import openfl.display._internal.Context3DGraphics;
+#end
 
+@:access(openfl.display.Graphics)
 class GraphicsTest extends Test
 {
 	public function test_new_()
@@ -24,6 +32,32 @@ class GraphicsTest extends Test
 		Assert.notNull(graphics);
 	}
 
+	#if !flash
+	public function testRenderStateIsLazy()
+	{
+		var graphics = new Shape().graphics;
+
+		Assert.isNull(graphics.__renderTransform);
+		Assert.isNull(graphics.__worldTransform);
+
+		graphics.clear();
+
+		Assert.isNull(graphics.__renderTransform);
+		Assert.isNull(graphics.__worldTransform);
+	}
+
+	public function testUpdateInitializesRenderState()
+	{
+		var graphics = new Shape().graphics;
+
+		graphics.beginFill(0xFF0000);
+		graphics.drawRect(0, 0, 100, 100);
+		graphics.__update(new Matrix(), 1);
+
+		Assert.notNull(graphics.__renderTransform);
+		Assert.notNull(graphics.__worldTransform);
+	}
+	#end
 	#if flash
 	@Ignored
 	#end
@@ -112,6 +146,110 @@ class GraphicsTest extends Test
 
 		Assert.equals(StringTools.hex(0x0000FF, 6), StringTools.hex(bitmapData.getPixel(100, 60), 6));
 		Assert.isTrue((bitmapData.getPixel(100, 25) >> 16) > 0xF0, "the centre is red: " + StringTools.hex(bitmapData.getPixel(100, 25), 6));
+	}
+
+	public function test_beginGradientFillRadialMatrix()
+	{
+		// away from the origin, with a focal point, a turned and a skewed matrix, and one without a size, as AIR 32 draws them
+		var turned = new Matrix();
+		turned.createGradientBox(160, 60, Math.PI / 4, 60, 80);
+		assertRadial("turned", turned, 0, [
+			[140, 110, 0xFF0000],
+			[160, 130, 0x4900B6],
+			[120, 90, 0x4900B6],
+			[160, 90, 0x4900B6],
+			[120, 130, 0x4900B6],
+			[180, 150, 0x0000FF],
+			[190, 160, 0x0000FF],
+			[100, 70, 0x0000FF],
+			[90, 60, 0x0000FF],
+			[230, 40, 0x0000FF],
+			[50, 180, 0x0000FF],
+			[175, 120, 0x73008C],
+			[140, 150, 0x0000FF]
+		]);
+		assertRadial("turned, with a focal point", turned, 0.6, [
+			[140, 110, 0xA0005F],
+			[160, 130, 0x93006C],
+			[120, 90, 0x2F00D0],
+			[160, 90, 0x3900C6],
+			[120, 130, 0x5800A7],
+			[180, 150, 0x0000FF],
+			[190, 160, 0x0000FF],
+			[100, 70, 0x0000FF],
+			[90, 60, 0x0000FF],
+			[230, 40, 0x0000FF],
+			[50, 180, 0x0000FF],
+			[175, 120, 0xED0012],
+			[140, 150, 0x0000FF]
+		]);
+		var skewed = new Matrix(0.1, 0.02, 0.05, 0.06, 140, 110);
+		assertRadial("skewed", skewed, 0, [
+			[140, 110, 0xFF0000],
+			[160, 130, 0x9B0064],
+			[120, 90, 0x9B0064],
+			[160, 90, 0x3400CB],
+			[120, 130, 0x3400CB],
+			[180, 150, 0x3600C9],
+			[190, 160, 0x0400FB],
+			[100, 70, 0x3600C9],
+			[90, 60, 0x0400FB],
+			[230, 40, 0x0000FF],
+			[50, 180, 0x0000FF],
+			[175, 120, 0x9A0065],
+			[140, 150, 0x0000FF]
+		]);
+		assertRadial("skewed, with a focal point", skewed, -0.5, [
+			[140, 110, 0xAA0055],
+			[160, 130, 0x81007E],
+			[120, 90, 0x8C0073],
+			[160, 90, 0x2600D9],
+			[120, 130, 0x4B00B4],
+			[180, 150, 0x3100CE],
+			[190, 160, 0x0300FC],
+			[100, 70, 0x3700C8],
+			[90, 60, 0x0400FB],
+			[230, 40, 0x0000FF],
+			[50, 180, 0x0000FF],
+			[175, 120, 0x670098],
+			[140, 150, 0x0000FF]
+		]);
+		assertRadial("without a size", new Matrix(0, 0, 0, 0, 140, 110), 0, [
+			[140, 110, 0x0000FF],
+			[160, 130, 0x0000FF],
+			[120, 90, 0x0000FF],
+			[160, 90, 0x0000FF],
+			[120, 130, 0x0000FF],
+			[180, 150, 0x0000FF],
+			[190, 160, 0x0000FF],
+			[100, 70, 0x0000FF],
+			[90, 60, 0x0000FF],
+			[230, 40, 0x0000FF],
+			[50, 180, 0x0000FF],
+			[175, 120, 0x0000FF],
+			[140, 150, 0x0000FF]
+		]);
+	}
+
+	private function assertRadial(name:String, matrix:Matrix, focalPointRatio:Float, points:Array<Array<Int>>):Void
+	{
+		var shape = new Shape();
+		shape.graphics.beginGradientFill(GradientType.RADIAL, [0xFF0000, 0x0000FF], [1, 1], [0, 255], matrix, PAD, RGB, focalPointRatio);
+		shape.graphics.drawRect(40, 30, 200, 160);
+		shape.graphics.endFill();
+
+		var bitmapData = new BitmapData(260, 200, false, 0xFFFFFF);
+		bitmapData.draw(shape);
+
+		for (point in points)
+		{
+			var expected = point[2];
+			var actual = bitmapData.getPixel(point[0], point[1]);
+			var message = name + " at " + point[0] + ", " + point[1] + ": " + StringTools.hex(actual, 6) + " for " + StringTools.hex(expected, 6);
+			// the renderers sample a gradient a little differently
+			Assert.isTrue(Math.abs((actual >> 16) - (expected >> 16)) <= 8, message);
+			Assert.isTrue(Math.abs((actual & 0xFF) - (expected & 0xFF)) <= 8, message);
+		}
 	}
 
 	public function test_beginGradientFillDuplicateEndRatios()
@@ -345,6 +483,37 @@ class GraphicsTest extends Test
 		Assert.notNull(exists);
 	}
 
+	public function test_readGraphicsDataGradientFill()
+	{
+		var shape = new Shape();
+		var graphics = shape.graphics;
+		graphics.beginGradientFill(GradientType.LINEAR, [0xFF0000, 0x0000FF], [0.5, 0.5], [0, 255], new Matrix());
+		graphics.drawRect(0, 0, 10, 10);
+		graphics.endFill();
+
+		var fill = readGradientFill(graphics);
+		Assert.notNull(fill);
+		fill.colors[0] = 0x00FF00;
+		fill.alphas[0] = 1;
+		fill.ratios[0] = 100;
+
+		// What was read is a copy: changing it leaves the graphics as they were
+		fill = readGradientFill(graphics);
+		Assert.equals(0xFF0000, fill.colors[0] & 0xFFFFFF);
+		Assert.isTrue(Math.abs(fill.alphas[0] - 0.5) < 0.01);
+		Assert.equals(0, fill.ratios[0]);
+	}
+
+	private function readGradientFill(graphics:Graphics):GraphicsGradientFill
+	{
+		var data = graphics.readGraphicsData(false);
+		for (i in 0...data.length)
+		{
+			if ((data[i] is GraphicsGradientFill)) return cast data[i];
+		}
+		return null;
+	}
+
 	public function test_moveTo()
 	{
 		// TODO: Confirm functionality
@@ -355,6 +524,28 @@ class GraphicsTest extends Test
 
 		Assert.notNull(exists);
 	}
+
+	#if !flash
+	public function test_readGraphicsData_withoutMatrix()
+	{
+		var shape = new Shape();
+		shape.graphics.beginBitmapFill(new BitmapData(2, 2));
+		shape.graphics.drawRect(0, 0, 2, 2);
+		shape.graphics.beginGradientFill(GradientType.LINEAR, [0, 0xFFFFFF], [1, 1], [0, 255]);
+		shape.graphics.drawRect(0, 0, 2, 2);
+		var bitmapFill:GraphicsBitmapFill = null;
+		var gradientFill:GraphicsGradientFill = null;
+		for (data in shape.graphics.readGraphicsData())
+		{
+			if ((data is GraphicsBitmapFill)) bitmapFill = cast data;
+			if ((data is GraphicsGradientFill)) gradientFill = cast data;
+		}
+		Assert.notNull(bitmapFill);
+		Assert.isNull(bitmapFill.matrix);
+		Assert.notNull(gradientFill);
+		Assert.isNull(gradientFill.matrix);
+	}
+	#end
 
 	public function test_copyFrom()
 	{
@@ -498,4 +689,148 @@ class GraphicsTest extends Test
 			Assert.equals (hex (0xFFFFFF), hex (pixel3));
 
 	}*/
+
+	public function test_bitmapFillWithScale9GridAwayFromOrigin()
+	{
+		// The texture starts at 0, 0, wherever the shape does
+		var tile = new BitmapData(20, 20, false, 0);
+		for (x in 0...20)
+		{
+			for (y in 0...20)
+			{
+				tile.setPixel(x, y, (x * 12) << 16 | (y * 12) << 8);
+			}
+		}
+
+		var shape = new Shape();
+		shape.graphics.beginBitmapFill(tile);
+		shape.graphics.drawRect(10, 20, 40, 40);
+		shape.graphics.endFill();
+		shape.scale9Grid = new Rectangle(20, 30, 20, 20);
+		shape.scaleX = shape.scaleY = 2;
+		var sprite = new Sprite();
+		sprite.addChild(shape);
+
+		var bitmapData = new BitmapData(120, 140, false, 0xFFFFFF);
+		bitmapData.draw(sprite);
+
+		// the values of AIR 32
+		var pixel = bitmapData.getPixel(22, 60);
+		Assert.isTrue(Math.abs((pixel >> 16) - 11 * 12) <= 6);
+		Assert.isTrue(Math.abs(((pixel >> 8) & 0xFF) - 10 * 12) <= 6);
+		pixel = bitmapData.getPixel(42, 80);
+		Assert.isTrue(Math.abs((pixel >> 16) - 1 * 12) <= 6);
+		Assert.isTrue(Math.abs(((pixel >> 8) & 0xFF) - 0 * 12) <= 6);
+	}
+
+	public function test_lineBitmapStyleKeepsItsMatrix()
+	{
+		// 10 red columns, then 10 blue ones
+		var tile = new BitmapData(20, 20, false, 0xFF0000);
+		tile.fillRect(new Rectangle(10, 0, 10, 20), 0x0000FF);
+
+		var shape = new Shape();
+		shape.graphics.lineStyle(10);
+		shape.graphics.lineBitmapStyle(tile, new Matrix(1, 0, 0, 1, 0, 0));
+		shape.graphics.beginBitmapFill(tile, new Matrix(1, 0, 0, 1, 10, 0));
+		shape.graphics.drawRect(10, 10, 80, 80);
+		shape.graphics.endFill();
+
+		var bitmapData = new BitmapData(100, 100, false, 0xFFFFFF);
+		bitmapData.draw(shape);
+
+		// the line has the red columns where the fill has the blue ones
+		Assert.equals(0xFF0000, bitmapData.getPixel(45, 10));
+		Assert.equals(0x0000FF, bitmapData.getPixel(45, 50));
+		Assert.equals(0x0000FF, bitmapData.getPixel(55, 10));
+		Assert.equals(0xFF0000, bitmapData.getPixel(55, 50));
+	}
+
+	public function test_lineToTheSamePoint()
+	{
+		var shape = new Shape();
+		shape.graphics.lineStyle(10, 0xFF0000);
+		shape.graphics.moveTo(60, 20);
+		shape.graphics.lineTo(70, 20);
+		shape.graphics.moveTo(20, 20);
+		shape.graphics.lineTo(20, 20);
+
+		var bitmapData = new BitmapData(100, 40, false, 0xFFFFFF);
+		bitmapData.draw(shape);
+
+		Assert.equals(0xFF0000, bitmapData.getPixel(65, 20));
+		Assert.equals(0xFFFFFF, bitmapData.getPixel(20, 20));
+	}
+
+	#if !flash
+	public function test_drawRectWithoutANumber()
+	{
+		var shape = new Shape();
+		shape.graphics.beginFill(0xFF0000);
+		shape.graphics.drawRect(0, 0, Math.NaN, 10);
+		shape.graphics.drawRect(5, 5, 10, 10);
+		Assert.equals(15.0, shape.width);
+		Assert.equals(15.0, shape.height);
+	}
+
+	@:access(openfl.display._internal.Context3DGraphics)
+	public function test_drawnOnTheGPU()
+	{
+		var triangles = Vector.ofArray([0.0, 0, 10, 0, 0, 10]);
+		var bitmapData = new BitmapData(4, 4);
+
+		function isCompatible(draw:Graphics->Void):Bool
+		{
+			var shape = new Shape();
+			draw(shape.graphics);
+			return @:privateAccess Context3DGraphics.isCompatible(shape.graphics);
+		}
+
+		// any number of quads, triangles and rectangles in one fill
+		Assert.isTrue(isCompatible(function(graphics)
+		{
+			graphics.beginBitmapFill(bitmapData);
+			graphics.drawTriangles(triangles);
+			graphics.drawTriangles(triangles);
+			graphics.drawQuads(Vector.ofArray([0.0, 0, 4, 4]));
+			graphics.drawQuads(Vector.ofArray([0.0, 0, 4, 4]));
+			graphics.drawRect(0, 0, 10, 10);
+			graphics.endFill();
+		}));
+
+		// rectangles that intersect cut each other out, which the GPU doesn't do
+		function drawRects(graphics:Graphics, overlap:Bool)
+		{
+			graphics.beginFill(0xFF0000);
+			for (i in 0...100)
+			{
+				graphics.drawRect((i % 10) * 10, Std.int(i / 10) * 10, 10, 10);
+			}
+			if (overlap) graphics.drawRect(5, 5, 2, 2);
+			graphics.endFill();
+		}
+		Assert.isTrue(isCompatible(function(graphics) drawRects(graphics, false)));
+		Assert.isFalse(isCompatible(function(graphics) drawRects(graphics, true)));
+
+		// clearing the line changes nothing, and the commands after it are read rightly
+		Assert.isFalse(isCompatible(function(graphics)
+		{
+			graphics.lineStyle();
+			drawRects(graphics, true);
+		}));
+		Assert.isFalse(isCompatible(function(graphics)
+		{
+			graphics.lineStyle();
+			graphics.beginFill(0xFF0000);
+			graphics.lineStyle(4, 0x00FF00);
+			graphics.drawRect(0, 0, 10, 10);
+		}));
+		Assert.isFalse(isCompatible(function(graphics)
+		{
+			graphics.beginBitmapFill(bitmapData);
+			graphics.lineStyle(4, 0x00FF00);
+			graphics.drawRect(0, 0, 10, 10);
+		}));
+	}
+	#end
 }

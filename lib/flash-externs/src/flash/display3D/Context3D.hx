@@ -26,6 +26,7 @@ import openfl.Vector;
 	@:require(flash15) public var maxBackBufferHeight:Int;
 	@:require(flash15) public var maxBackBufferWidth:Int;
 	@:require(flash12) public var profile(default, never):String;
+	public var totalGPUMemory(default, never):Float;
 	#else
 	@:flash.property static var supportsVideoTexture(get, never):Bool;
 	@:flash.property var backBufferHeight(get, never):Int;
@@ -55,7 +56,7 @@ import openfl.Vector;
 	public function createVertexBuffer(numVertices:Int, data32PerVertex:Int, ?bufferUsage:Context3DBufferUsage):VertexBuffer3D;
 	@:require(flash15) public function createVideoTexture():VideoTexture;
 	public function dispose(recreate:Bool = true):Void;
-	public function drawToBitmapData(destination:BitmapData, srcRect:Rectangle = null, destPoint:Point = null):Void;
+	public function drawToBitmapData(destination:BitmapData #if air, srcRect:Rectangle = null, destPoint:Point = null #end):Void;
 	public function drawTriangles(indexBuffer:IndexBuffer3D, firstIndex:Int = 0, numTriangles:Int = -1):Void;
 	public function present():Void;
 	public function setBlendFactors(sourceFactor:Context3DBlendFactor, destinationFactor:Context3DBlendFactor):Void;
@@ -71,6 +72,15 @@ import openfl.Vector;
 		byteArrayOffset:UInt):Void;
 	public function setProgramConstantsFromMatrix(programType:Context3DProgramType, firstRegister:Int, matrix:Matrix3D, transposedMatrix:Bool = false):Void;
 	public function setProgramConstantsFromVector(programType:Context3DProgramType, firstRegister:Int, data:Vector<Float>, numRegisters:Int = -1):Void;
+	public inline function setProgramConstantsFromArray(programType:Context3DProgramType, firstRegister:Int, data:Array<Float>, numRegisters:Int = -1):Void
+	{
+		var vector = new Vector<Float>(data.length);
+		for (i in 0...data.length)
+		{
+			vector[i] = data[i];
+		}
+		setProgramConstantsFromVector(programType, firstRegister, vector, numRegisters);
+	}
 	public function setRenderToBackBuffer():Void;
 	public function setRenderToTexture(texture:TextureBase, enableDepthAndStencil:Bool = false, antiAlias:Int = 0, surfaceSelector:Int = 0,
 		colorOutputIndex:Int = 0):Void;

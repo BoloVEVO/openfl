@@ -44,21 +44,31 @@ class CairoGraphics
 	private static var bitmapRepeat:Bool;
 	private static var bounds:Rectangle;
 	private static var cairo:Cairo;
+	private static var renderOrHitTestReader:DrawCommandReader = new DrawCommandReader(null);
+	private static var playCommandsReader:DrawCommandReader = new DrawCommandReader(null);
 	private static var fillCommands:DrawCommandBuffer = new DrawCommandBuffer();
 	private static var fillPattern:CairoPattern;
 	private static var bitmapFill:BitmapData;
 	private static var bitmapFillMatrix:Matrix;
+	private static var bitmapFillMatrixCopy:Matrix = new Matrix();
 	private static var fillScale9Bounds:Scale9GridBounds;
 	private static var graphics:Graphics;
 	private static var hasFill:Bool;
 	private static var hasStroke:Bool;
+	private static var hitTestBitmap:BitmapData;
+	private static var hitTestCairo:Cairo;
 	private static var hitTesting:Bool;
+	private static var hitTestX:Float;
+	private static var hitTestY:Float;
+	// whether a part of the stroke that is finished, and no longer in the path, was hit
+	private static var hitTestStroke:Bool;
 	private static var inversePendingMatrix:Matrix;
 	private static var pendingMatrix:Matrix;
 	private static var strokeCommands:DrawCommandBuffer = new DrawCommandBuffer();
 	private static var strokePattern:CairoPattern;
 	private static var bitmapStroke:BitmapData;
 	private static var bitmapStrokeMatrix:Matrix;
+	private static var bitmapStrokeMatrixCopy:Matrix = new Matrix();
 	private static var strokeScale9Bounds:Scale9GridBounds;
 	private static var tempMatrix3 = new Matrix3();
 	private static var worldAlpha:Float;
@@ -114,7 +124,14 @@ class CairoGraphics
 		}
 
 		cairo.source = strokePattern;
-		if (!hitTesting) cairo.strokePreserve();
+		if (!hitTesting)
+		{
+			cairo.strokePreserve();
+		}
+		else if (cairo.inStroke(hitTestX, hitTestY))
+		{
+			hitTestStroke = true;
+		}
 
 		if (strokeBefore)
 		{
@@ -122,6 +139,14 @@ class CairoGraphics
 		}
 
 		cairo.newPath();
+	}
+
+	// A DrawCommandReader gives the matrices of all commands in one object, which the next command changes
+	private static function copyMatrix(matrix:Matrix, copy:Matrix):Matrix
+	{
+		if (matrix == null) return null;
+		copy.copyFrom(matrix);
+		return copy;
 	}
 
 	private static function createImagePattern(bitmapFill:BitmapData, bitmapRepeat:Bool, smooth:Bool):CairoPattern
@@ -208,11 +233,21 @@ class CairoGraphics
 				}
 				else
 				{
-					// a degenerate matrix: a circle of no size, its colour the last one all around
+					// a degenerate matrix: the last colour all around. Versions of Cairo draw a circle of (almost) no size
+					// differently, so none is made.
 					Matrix.__pool.release(inverse);
-					inverse = null;
-					pattern = CairoPattern.createRadial(point.x + graphics.__bounds.x, point.y + graphics.__bounds.y, 0.0, point.x + graphics.__bounds.x,
-						point.y + graphics.__bounds.y, 0.0);
+					Point.__pool.release(point);
+					Point.__pool.release(point2);
+					if (releaseMatrix) Matrix.__pool.release(matrix);
+
+					// the gradient ends with the first stop at ratio 255
+					var last = 0;
+					while (last < colors.length - 1 && ratios[last] < 0xFF)
+					{
+						last++;
+					}
+					return CairoPattern.createRGBA(((colors[last] & 0xFF0000) >>> 16) / 0xFF, ((colors[last] & 0x00FF00) >>> 8) / 0xFF,
+						(colors[last] & 0x0000FF) / 0xFF, alphas[last]);
 				}
 
 			case LINEAR:
@@ -715,15 +750,23 @@ class CairoGraphics
 				y *= graphics.__owner.scaleY;
 			}
 
-			if (graphics.__cairo == null)
+			// use a shared 1x1 Cairo instance for hit testing to avoid
+			// allocating extra surfaces on graphics that don't need them (such
+			// as those that are rendered on the GL path instead).
+			// cairo uses the vectors for hit testing, so a tiny 1x1 surface
+			// does not negatively affect accuracy.
+			if (hitTestCairo == null)
 			{
-				var bitmap = new BitmapData(Math.floor(Math.max(1, bounds.width)), Math.floor(Math.max(1, bounds.height)), true, 0);
-				var surface = bitmap.getSurface();
-				graphics.__cairo = new Cairo(surface);
-				// graphics.__bitmap = bitmap;
+				hitTestBitmap = new BitmapData(1, 1, true, 0);
+				hitTestCairo = new Cairo(hitTestBitmap.getSurface());
 			}
 
-			cairo = graphics.__cairo;
+			cairo = hitTestCairo;
+			cairo.identityMatrix();
+
+			hitTestX = x;
+			hitTestY = y;
+			hitTestStroke = false;
 
 			fillCommands.clear();
 			strokeCommands.clear();
@@ -737,7 +780,9 @@ class CairoGraphics
 			cairo.newPath();
 			cairo.fillRule = EVEN_ODD;
 
-			var data = new DrawCommandReader(graphics.__commands);
+			var data = renderOrHitTestReader;
+			data.reset();
+			data.buffer = graphics.__commands;
 
 			for (type in graphics.__commands.types)
 			{
@@ -766,7 +811,7 @@ class CairoGraphics
 					case LINE_STYLE:
 						endStroke();
 
-						if (hasStroke && cairo.inStroke(x, y))
+						if (hitTestStroke || (hasStroke && cairo.inStroke(x, y)))
 						{
 							data.destroy();
 							CairoGraphics.graphics = null;
@@ -798,7 +843,7 @@ class CairoGraphics
 
 						endStroke();
 
-						if (hasStroke && cairo.inStroke(x, y))
+						if (hitTestStroke || (hasStroke && cairo.inStroke(x, y)))
 						{
 							data.destroy();
 							CairoGraphics.graphics = null;
@@ -821,7 +866,7 @@ class CairoGraphics
 
 						endStroke();
 
-						if (hasStroke && cairo.inStroke(x, y))
+						if (hitTestStroke || (hasStroke && cairo.inStroke(x, y)))
 						{
 							data.destroy();
 							CairoGraphics.graphics = null;
@@ -905,7 +950,7 @@ class CairoGraphics
 				endStroke();
 			}
 
-			if (hasStroke && cairo.inStroke(x, y))
+			if (hitTestStroke || (hasStroke && cairo.inStroke(x, y)))
 			{
 				hitTest = true;
 			}
@@ -1017,7 +1062,9 @@ class CairoGraphics
 			}
 		}
 
-		var data = new DrawCommandReader(commands);
+		var data = playCommandsReader;
+		data.reset();
+		data.buffer = commands;
 
 		var r:Float;
 		var g:Float;
@@ -1029,6 +1076,10 @@ class CairoGraphics
 			{
 				case CUBIC_CURVE_TO:
 					var c = data.readCubicCurveTo();
+					if (!hasPath && !setStart)
+					{
+						cairo.moveTo(-offsetX, -offsetY);
+					}
 					hasPath = true;
 
 					if (hasScale9Grid)
@@ -1073,6 +1124,10 @@ class CairoGraphics
 
 				case CURVE_TO:
 					var c = data.readCurveTo();
+					if (!hasPath && !setStart)
+					{
+						cairo.moveTo(-offsetX, -offsetY);
+					}
 					hasPath = true;
 
 					if (hasScale9Grid)
@@ -1152,6 +1207,10 @@ class CairoGraphics
 
 				case LINE_TO:
 					var c = data.readLineTo();
+					if (!hasPath && !setStart)
+					{
+						cairo.moveTo(-offsetX, -offsetY);
+					}
 					hasPath = true;
 
 					if (hasScale9Grid)
@@ -1174,7 +1233,7 @@ class CairoGraphics
 					}
 					else
 					{
-						// if (positionX != c.x || positionY != c.y)
+						if (positionX != c.x || positionY != c.y)
 						{
 							// flash doesn't draw the line if the previous
 							// position is equal to the new position
@@ -1379,7 +1438,7 @@ class CairoGraphics
 					{
 						strokePattern = createImagePattern(c.bitmap, c.repeat, c.smooth);
 						bitmapStroke = c.bitmap;
-						bitmapStrokeMatrix = c.matrix;
+						bitmapStrokeMatrix = copyMatrix(c.matrix, bitmapStrokeMatrixCopy);
 					}
 					else
 					{
@@ -1411,7 +1470,7 @@ class CairoGraphics
 					{
 						fillPattern = createImagePattern(c.bitmap, c.repeat, c.smooth);
 						bitmapFill = c.bitmap;
-						bitmapFillMatrix = c.matrix;
+						bitmapFillMatrix = copyMatrix(c.matrix, bitmapFillMatrixCopy);
 					}
 					else
 					{
@@ -1979,11 +2038,12 @@ class CairoGraphics
 						inverseScaleX = 1.0 / scaleX;
 						inverseScaleY = 1.0 / scaleY;
 
-						var remX = fillScale9Bounds.unscaledMinX % bitmapFill.width;
-						var remY = fillScale9Bounds.unscaledMinY % bitmapFill.height;
+						// the scale9 bounds start at the bounds of the graphics, and the bitmap at 0, 0
+						var remX = (fillScale9Bounds.unscaledMinX + bounds.x) % bitmapFill.width;
+						var remY = (fillScale9Bounds.unscaledMinY + bounds.y) % bitmapFill.height;
 
-						var adjustedRemX = (fillScale9Bounds.scale9MinX % (bitmapFill.width * scaleX)) / scaleX;
-						var adjustedRemY = (fillScale9Bounds.scale9MinY % (bitmapFill.height * scaleY)) / scaleY;
+						var adjustedRemX = ((fillScale9Bounds.scale9MinX + bounds.x) % (bitmapFill.width * scaleX)) / scaleX;
+						var adjustedRemY = ((fillScale9Bounds.scale9MinY + bounds.y) % (bitmapFill.height * scaleY)) / scaleY;
 
 						var translateX = adjustedRemX - remX;
 						var translateY = adjustedRemY - remY;
@@ -2173,7 +2233,9 @@ class CairoGraphics
 			var initMoveX = 0.0;
 			var initMoveY = 0.0;
 
-			var data = new DrawCommandReader(graphics.__commands);
+			var data = renderOrHitTestReader;
+			data.reset();
+			data.buffer = graphics.__commands;
 
 			for (type in graphics.__commands.types)
 			{
@@ -2454,7 +2516,9 @@ class CairoGraphics
 			var offsetX = 0;
 			var offsetY = 0;
 
-			var data = new DrawCommandReader(graphics.__commands);
+			var data = renderOrHitTestReader;
+			data.reset();
+			data.buffer = graphics.__commands;
 
 			for (type in graphics.__commands.types)
 			{

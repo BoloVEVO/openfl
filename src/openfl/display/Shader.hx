@@ -440,13 +440,6 @@ class Shader
 			gl.uniform1i(input.index, textureCount);
 			textureCount++;
 		}
-
-		#if lime
-		if (__context.__context.type == OPENGL && textureCount > 0)
-		{
-			gl.enable(gl.TEXTURE_2D);
-		}
-		#end
 	}
 
 	@:noCompletion private function __init():Void
@@ -456,7 +449,8 @@ class Shader
 			__data = cast new ShaderData(null);
 		}
 
-		if (__glFragmentSource != null && __glVertexSource != null && (program == null || __glSourceDirty))
+		// A program belongs to the context it was made in, and a shader may be drawn in each window
+		if (__glFragmentSource != null && __glVertexSource != null && (program == null || __glSourceDirty || program.__context != __context))
 		{
 			__initGL();
 		}
@@ -479,7 +473,7 @@ class Shader
 			__processGLData(glFragmentSource, "uniform");
 		}
 
-		if (__context != null && program == null)
+		if (__context != null && (program == null || program.__context != __context))
 		{
 			var gl = __context.gl;
 
@@ -573,6 +567,8 @@ class Shader
 	@:noCompletion private function __processGLData(source:String, storageType:String):Void
 	{
 		var lastMatch = 0, position, regex, name, type;
+
+		source = __stripGLComments(source);
 
 		if (storageType == "uniform")
 		{
@@ -728,6 +724,15 @@ class Shader
 			position = regex.matchedPos();
 			lastMatch = position.pos + position.len;
 		}
+	}
+
+	@:noCompletion private static function __stripGLComments(source:String):String
+	{
+		if (source == null) return null;
+
+		// Like the GLSL preprocessor, replace each comment with a space, so that words like
+		// "uniform" or "attribute" inside a comment are not parsed as declarations
+		return ~/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g.replace(source, " ");
 	}
 
 	@:noCompletion private function __update():Void

@@ -66,6 +66,7 @@ import js.Browser;
 @:access(openfl.display.Bitmap)
 @:access(openfl.display.BitmapData)
 @:access(openfl.display.Stage)
+@:access(openfl.events.Event)
 class Stage3D extends EventDispatcher
 {
 	@:noCompletion private static var __active:Bool;
@@ -116,7 +117,9 @@ class Stage3D extends EventDispatcher
 	@:noCompletion private var __pixelRatio:Float;
 	#if (js && html5)
 	@:noCompletion private var __canvas:CanvasElement;
+	#if lime
 	@:noCompletion private var __renderContext:RenderContext;
+	#end
 	@:noCompletion private var __style:CSSStyleDeclaration;
 	@:noCompletion private var __webgl:RenderingContext;
 	#end
@@ -413,7 +416,19 @@ class Stage3D extends EventDispatcher
 		if (__contextRequested)
 		{
 			__contextRequested = false;
-			dispatchEvent(new Event(Event.CONTEXT3D_CREATE));
+
+			#if openfl_pool_events
+			var context3DCreateEvent = Event.__pool.get();
+			context3DCreateEvent.type = Event.CONTEXT3D_CREATE;
+			#else
+			var context3DCreateEvent = new Event(Event.CONTEXT3D_CREATE);
+			#end
+
+			dispatchEvent(context3DCreateEvent);
+
+			#if openfl_pool_events
+			Event.__pool.release(context3DCreateEvent);
+			#end
 		}
 	}
 

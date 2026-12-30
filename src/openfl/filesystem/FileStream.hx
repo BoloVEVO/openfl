@@ -74,6 +74,7 @@ import lime.system.BackgroundWorker;
 	@see [Data formats, and choosing the read and write methods to use](https://books.openfl.org/openfl-developers-guide/working-with-the-file-system/data-formats-and-choosing-the-read-and-write-methods-to-use.html)
 	@see `openfl.filesystem.File`
 **/
+@:access(openfl.events.Event)
 @:access(openfl.utils.ByteArray)
 @:access(openfl.utils.ByteArrayData)
 @:access(openfl.filesystem.File)
@@ -265,7 +266,19 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 		if (__fileStreamWorker != null)
 		{
 			__disposeFileStreamWorker();
-			dispatchEvent(new Event(Event.CLOSE));
+
+			#if openfl_pool_events
+			var closeEvent = Event.__pool.get();
+			closeEvent.type = Event.CLOSE;
+			#else
+			var closeEvent = new Event(Event.CLOSE);
+			#end
+
+			dispatchEvent(closeEvent);
+
+			#if openfl_pool_events
+			Event.__pool.release(closeEvent);
+			#end
 		}
 	}
 
@@ -454,7 +467,7 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 							{
 								var maxBytes:Int = Std.int(Math.min(__pageSize, __buffer.length - bytesLoaded));
 
-								__output.writeBytes(__buffer, bytesLoaded, maxBytes);
+								__writeToOutput(__buffer, bytesLoaded, maxBytes);
 								bytesLoaded += maxBytes;
 
 								__file.__fileStatsDirty = true;
@@ -700,7 +713,10 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 			return result;
 		}
 
-		return readUTFBytes(length);
+		var byteArray = new ByteArray(length);
+		__input.readFullBytes(byteArray, 0, length);
+		byteArray.position = 0;
+		return byteArray.readMultiByte(length, charSet);
 	}
 
 	/**
@@ -1032,7 +1048,8 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 			return;
 		}
 
-		__output.writeByte(value);
+		// Neko refuses a value that is no byte
+		__output.writeByte(value & 0xFF);
 		__file.__fileStatsDirty = true;
 		__positionDirty = true;
 	}
@@ -1078,7 +1095,7 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 			length = bytes.length - offset;
 		}
 
-		__output.writeBytes(bytes, offset, length);
+		__writeToOutput(bytes, offset, length);
 
 		__file.__fileStatsDirty = true;
 		__positionDirty = true;
@@ -1225,8 +1242,15 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 
 		if (__isAsync)
 		{
+			// Written before the mutex is taken: an object that is too long throws,
+			// and the worker would wait for the mutex forever
+			var bytes = new ByteArray();
+			bytes.endian = __buffer.endian;
+			bytes.objectEncoding = __buffer.objectEncoding;
+			bytes.writeObject(object);
+
 			__fileStreamMutex.acquire();
-			__buffer.writeObject(object);
+			__buffer.writeBytes(bytes);
 			isWriting = true;
 			__fileStreamMutex.release();
 
@@ -1263,7 +1287,8 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 			return;
 		}
 
-		__output.writeInt16(value);
+		// writeInt16() refuses the values that need more than 15 bits
+		__output.writeUInt16(value & 0xFFFF);
 		__file.__fileStatsDirty = true;
 		__positionDirty = true;
 	}
@@ -1315,18 +1340,23 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 	{
 		__checkIfWritable();
 
+		// A string that is too long throws here, before anything is written, and
+		// before the mutex is taken, which the worker would wait for forever
+		var bytes = new ByteArray();
+		bytes.endian = __isAsync ? __buffer.endian : endian;
+		bytes.writeUTF(value);
+
 		if (__isAsync)
 		{
 			__fileStreamMutex.acquire();
-			__buffer.writeUTF(value);
+			__buffer.writeBytes(bytes);
 			isWriting = true;
 			__fileStreamMutex.release();
 
 			return;
 		}
 
-		__output.writeInt16(value.length);
-		__output.writeString(value);
+		__output.writeBytes(bytes, 0, bytes.length);
 		__file.__fileStatsDirty = true;
 		__positionDirty = true;
 	}
@@ -1506,6 +1536,14 @@ class FileStream extends EventDispatcher implements IDataInput implements IDataO
 		{
 			__input.bigEndian = true;
 		}
+	}
+
+	@:noCompletion private function __writeToOutput(bytes:ByteArray, offset:Int, length:Int):Void
+	{
+		// HashLink throws Eof when no bytes are written
+		if (length == 0) return;
+
+		__output.writeBytes(bytes, offset, length);
 	}
 
 	@:noCompletion private function __writeObject(object:Dynamic):Void

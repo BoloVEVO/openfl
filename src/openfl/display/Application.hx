@@ -29,12 +29,14 @@ import openfl.events.InvokeEvent;
 #if (!flash && sys && (!flash_doc_gen || air_doc_gen))
 @:access(openfl.display.NativeWindowInitOptions)
 #end
+@:access(openfl.events.Event)
 @SuppressWarnings("checkstyle:FieldDocComment")
 class Application #if lime extends LimeApplication #end
 {
 	#if !lime
 	public static var current:Application;
 
+	public var meta:Map<String, String>;
 	public var window:Window;
 	#end
 
@@ -42,6 +44,8 @@ class Application #if lime extends LimeApplication #end
 	{
 		#if lime
 		super();
+		#else
+		meta = new Map();
 		#end
 
 		if (Lib.application == null)
@@ -159,8 +163,20 @@ class Application #if lime extends LimeApplication #end
 		}
 		#end
 		#if (!flash && sys && (!flash_doc_gen || air_doc_gen))
+		#if (openfl_pool_events && !flash)
+		var exitingEvent = Event.__pool.get();
+		exitingEvent.type = Event.EXITING;
+		exitingEvent.cancelable = true;
+		#else
 		var exitingEvent = new Event(Event.EXITING, false, true);
+		#end
+
 		var result = NativeApplication.nativeApplication.dispatchEvent(exitingEvent);
+
+		#if (openfl_pool_events && !flash)
+		Event.__pool.release(exitingEvent);
+		#end
+
 		if (!result)
 		{
 			return;

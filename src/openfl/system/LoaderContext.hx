@@ -247,7 +247,7 @@ class LoaderContext
 	**/
 	public var checkPolicyFile:Bool;
 
-	#if false
+	#if (sys && (!flash_doc_gen || air_doc_gen))
 	/**
 		Specifies whether to decode image data when it is used or when it is
 		loaded.
@@ -269,9 +269,12 @@ class LoaderContext
 		Under both policies, the runtime uses the same cache and flush
 		behavior after the image is decoded. The runtime can flush the decoded
 		data at any time and re-decode the image the next time it is required.
+
+		Native targets decode images on load whatever the policy.
 	**/
-	// @:noCompletion @:dox(hide) @:require(flash11) public var imageDecodingPolicy:openfl.system.ImageDecodingPolicy;
+	public var imageDecodingPolicy:ImageDecodingPolicy;
 	#end
+
 	#if false
 	/**
 		An Object containing the parameters to pass to the LoaderInfo object
@@ -427,6 +430,9 @@ class LoaderContext
 
 		allowCodeImport = true;
 		allowLoadBytesCodeExecution = true;
+		#if (sys && (!flash_doc_gen || air_doc_gen))
+		imageDecodingPolicy = ON_DEMAND;
+		#end
 	}
 }
 #else

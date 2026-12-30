@@ -1,11 +1,7 @@
 package openfl.desktop;
 
 #if (haxe4 && !flash && sys && (!flash_doc_gen || air_doc_gen))
-import haxe.Json;
-import haxe.Serializer;
 import haxe.io.Bytes;
-import haxe.io.BytesInput;
-import haxe.io.BytesOutput;
 import haxe.io.Eof;
 import haxe.io.Output;
 import openfl.errors.Error;
@@ -17,12 +13,6 @@ import openfl.events.IOErrorEvent;
 import openfl.events.NativeProcessExitEvent;
 import openfl.events.ProgressEvent;
 import openfl.net.ObjectEncoding;
-import openfl.utils._internal.format.amf.AMFReader;
-import openfl.utils._internal.format.amf.AMFTools;
-import openfl.utils._internal.format.amf.AMFWriter;
-import openfl.utils._internal.format.amf3.AMF3Reader;
-import openfl.utils._internal.format.amf3.AMF3Tools;
-import openfl.utils._internal.format.amf3.AMF3Writer;
 import openfl.utils.ByteArray;
 import openfl.utils.Endian;
 import openfl.utils.IDataInput;
@@ -288,7 +278,21 @@ class NativeProcess extends EventDispatcher
 			standardOutputMutex.acquire();
 			if (pendingStdoutBytes > 0)
 			{
-				dispatchEvent(new ProgressEvent(ProgressEvent.STANDARD_OUTPUT_DATA, false, false, pendingStdoutBytes));
+				#if openfl_pool_events
+				var stdOutDataEvent = ProgressEvent.__pool.get();
+				stdOutDataEvent.type = ProgressEvent.STANDARD_OUTPUT_DATA;
+				stdOutDataEvent.bytesLoaded = pendingStdoutBytes;
+				stdOutDataEvent.bytesTotal = 0;
+				#else
+				var stdOutDataEvent = new ProgressEvent(ProgressEvent.STANDARD_OUTPUT_DATA, false, false, pendingStdoutBytes, 0);
+				#end
+
+				dispatchEvent(stdOutDataEvent);
+
+				#if openfl_pool_events
+				ProgressEvent.__pool.release(stdOutDataEvent);
+				#end
+
 				pendingStdoutBytes = 0;
 			}
 			standardOutputMutex.release();
@@ -296,7 +300,21 @@ class NativeProcess extends EventDispatcher
 			standardErrorMutex.acquire();
 			if (pendingStderrBytes > 0)
 			{
-				dispatchEvent(new ProgressEvent(ProgressEvent.STANDARD_ERROR_DATA, false, false, pendingStderrBytes));
+				#if openfl_pool_events
+				var stdErrDataEvent = ProgressEvent.__pool.get();
+				stdErrDataEvent.type = ProgressEvent.STANDARD_ERROR_DATA;
+				stdErrDataEvent.bytesLoaded = pendingStderrBytes;
+				stdErrDataEvent.bytesTotal = 0;
+				#else
+				var stdErrDataEvent = new ProgressEvent(ProgressEvent.STANDARD_ERROR_DATA, false, false, pendingStderrBytes, 0);
+				#end
+
+				dispatchEvent(stdErrDataEvent);
+
+				#if openfl_pool_events
+				ProgressEvent.__pool.release(stdErrDataEvent);
+				#end
+
 				pendingStderrBytes = 0;
 			}
 			standardErrorMutex.release();
@@ -725,7 +743,7 @@ private class OutboundPipe implements IDataOutput
 		return value;
 	}
 
-	public var objectEncoding:ObjectEncoding;
+	public var objectEncoding:ObjectEncoding = ObjectEncoding.DEFAULT;
 
 	public function writeBoolean(value:Bool):Void
 	{
@@ -733,7 +751,7 @@ private class OutboundPipe implements IDataOutput
 		{
 			throw new Error("Cannot perform operation on a NativeProcess that is not running.", 3212);
 		}
-		output.writeByte(1);
+		output.writeByte(value ? 1 : 0);
 	}
 
 	public function writeByte(value:Int):Void
@@ -778,7 +796,8 @@ private class OutboundPipe implements IDataOutput
 		{
 			throw new Error("Cannot perform operation on a NativeProcess that is not running.", 3212);
 		}
-		output.writeInt16(value);
+		// writeInt16() refuses the values that need more than 15 bits
+		output.writeUInt16(value & 0xFFFF);
 	}
 
 	public function writeUnsignedInt(value:UInt):Void
@@ -796,6 +815,10 @@ private class OutboundPipe implements IDataOutput
 		{
 			throw new Error("Cannot perform operation on a NativeProcess that is not running.", 3212);
 		}
+		if (length == 0)
+		{
+			length = bytes.length - offset;
+		}
 		output.writeBytes(bytes, offset, length);
 	}
 
@@ -805,8 +828,11 @@ private class OutboundPipe implements IDataOutput
 		{
 			throw new Error("Cannot perform operation on a NativeProcess that is not running.", 3212);
 		}
-		output.writeInt16(value.length);
-		output.writeString(value);
+		// a string that is too long throws here, before anything is written
+		var bytes = new ByteArray();
+		bytes.endian = endian;
+		bytes.writeUTF(value);
+		output.writeFullBytes(bytes, 0, bytes.length);
 	}
 
 	public function writeUTFBytes(value:String):Void
@@ -829,35 +855,11 @@ private class OutboundPipe implements IDataOutput
 		{
 			throw new Error("Cannot perform operation on a NativeProcess that is not running.", 3212);
 		}
-		switch (objectEncoding)
-		{
-			case AMF0:
-				var value = AMFTools.encode(object);
-				var output:BytesOutput = new BytesOutput();
-				var writer = new AMFWriter(output);
-				writer.write(value);
-				var bytes:Bytes = output.getBytes();
-				output.writeBytes(bytes, 0, bytes.length);
-
-			case AMF3:
-				var value = AMF3Tools.encode(object);
-				var output = new BytesOutput();
-				var writer = new AMF3Writer(output);
-				writer.write(value);
-				var bytes:Bytes = output.getBytes();
-				output.writeBytes(bytes, 0, bytes.length);
-
-			case HXSF:
-				var value = Serializer.run(object);
-				writeUTF(value);
-
-			case JSON:
-				var value = Json.stringify(object);
-				writeUTF(value);
-
-			default:
-				return;
-		}
+		var bytes = new ByteArray();
+		bytes.endian = endian;
+		bytes.objectEncoding = objectEncoding;
+		bytes.writeObject(object);
+		output.writeFullBytes(bytes, 0, bytes.length);
 	}
 }
 #elseif flash

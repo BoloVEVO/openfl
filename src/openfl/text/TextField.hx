@@ -120,6 +120,7 @@ import js.html.DivElement;
 #end
 @:access(openfl.display.Graphics)
 @:access(openfl.errors.Error)
+@:access(openfl.events.Event)
 @:access(openfl.geom.ColorTransform)
 @:access(openfl.geom.Matrix)
 @:access(openfl.geom.Rectangle)
@@ -626,6 +627,28 @@ class TextField extends InteractiveObject
 	public var textColor(get, set):Int;
 
 	/**
+		The color of the text within the selection range in a text field, in
+		hexadecimal format. The hexadecimal color system uses six digits to
+		represent color values. Each digit has 16 possible values or characters.
+		The characters range from 0-9 and then A-F. For example, black is
+		`0x000000`; white is `0xFFFFFF`.
+
+		@default 0xffffff
+	**/
+	public var selectionTextColor(get, set):Int;
+
+	/**
+		The color of the highlight that appears around the text within the
+		selection range in a text field, in hexadecimal format. The hexadecimal
+		color system uses six digits to represent color values. Each digit has
+		16 possible values or characters. The characters range from 0-9 and then
+		A-F. For example, black is `0x000000`; white is `0xFFFFFF`.
+
+		@default 0(0x000000)
+	**/
+	public var selectionHighlightColor(get, set):Int;
+
+	/**
 		The height of the text in pixels.
 	**/
 	public var textHeight(get, never):Float;
@@ -647,14 +670,21 @@ class TextField extends InteractiveObject
 	**/
 	public var textWidth(get, never):Float;
 
-	// The thickness of the glyph edges in this text field. This property
-	// applies only when `openfl.text.AntiAliasType` is set to
-	// `openfl.text.AntiAliasType.ADVANCED`.
-	// The range for `thickness` is a number from -200 to 200. If you attempt
-	// to set `thickness` to a value outside that range, the property is set
-	// to the nearest value in the range (either -200 or 200).
-	// @default 0
-	// var thickness : Float;
+	/**
+		The thickness of the glyph edges in this text field. This property
+		applies only when `openfl.text.AntiAliasType` is set to
+		`openfl.text.AntiAliasType.ADVANCED`.
+
+		The range for `thickness` is a number from `-200` to `200`. If you
+		attempt to set `thickness` to a value outside that range, the property
+		is set to the nearest value in the range (either `-200` or `200`).
+
+		_OpenFL target support:_ Not currently supported, except when targeting
+		Flash or AIR.
+
+		@default 0
+	**/
+	public var thickness(get, set):Float;
 
 	/**
 		The type of the text field. Either one of the following TextFieldType
@@ -715,6 +745,7 @@ class TextField extends InteractiveObject
 	@:noCompletion private var __mouseWheelEnabled:Bool;
 	@:noCompletion private var __offsetX:Float;
 	@:noCompletion private var __offsetY:Float;
+	@:noCompletion private var __scrollToCaret:Bool = false;
 	@:noCompletion private var __selectionIndex:Int;
 	@:noCompletion private var __showCursor:Bool;
 	@:noCompletion private var __styleSheet:StyleSheet;
@@ -722,6 +753,7 @@ class TextField extends InteractiveObject
 	@:noCompletion private var __htmlText:UTF8String;
 	@:noCompletion private var __textEngine:TextEngine;
 	@:noCompletion private var __textFormat:TextFormat;
+	@:noCompletion private var __thickness:Float = 0.0;
 	#if (js && html5)
 	@:noCompletion private var __div:DivElement;
 	@:noCompletion private var __renderedOnCanvasWhileOnDOM:Bool = false;
@@ -828,7 +860,19 @@ class TextField extends InteractiveObject
 				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_textColor (v); }")
 			},
 			"textHeight": {get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_textHeight (); }")},
+			"selectionHighlightColor": {
+				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_selectionHighlightColor (); }"),
+				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_selectionHighlightColor (v); }")
+			},
+			"selectionTextColor": {
+				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_selectionTextColor (); }"),
+				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_selectionTextColor (v); }")
+			},
 			"textWidth": {get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_textWidth (); }")},
+			"thickness": {
+				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_thickness (); }"),
+				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_thickness (v); }")
+			},
 			"type": {
 				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_type (); }"),
 				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_type (v); }")
@@ -915,6 +959,7 @@ class TextField extends InteractiveObject
 		__textEngine.textFormatRanges[__textEngine.textFormatRanges.length - 1].end = __text.length;
 
 		__selectionIndex = __caretIndex = __text.length;
+		__scrollToCaret = true;
 	}
 
 	// function copyRichText() : String;
@@ -1154,11 +1199,12 @@ class TextField extends InteractiveObject
 
 		// TODO: Handle START and END based on language (don't assume LTR)
 
+		var rightMargin = __textFormat.rightMargin != null ? __textFormat.rightMargin : 0;
 		var margin = switch (__textFormat.align)
 		{
 			case LEFT, JUSTIFY, START: 2;
-			case RIGHT, END: (__textEngine.width - lineWidth) - 2;
-			case CENTER: (__textEngine.width - lineWidth) / 2;
+			case RIGHT, END: (__textEngine.width - rightMargin - lineWidth) - 2;
+			case CENTER: (__textEngine.width - rightMargin - lineWidth) / 2;
 		}
 
 		return new TextLineMetrics(margin, lineWidth, lineHeight, ascender, descender, leading);
@@ -2385,9 +2431,13 @@ class TextField extends InteractiveObject
 
 			__layoutDirty = false;
 
-			// Only a focused field follows its caret: setting the text of another one keeps its
-			// scroll, as in Flash, where htmlText puts the caret at the end
-			if (stage != null && stage.focus == this)
+			// Only a focused field follows its caret, or one that text was appended to, such as a log.
+			// Setting the text of another one keeps its scroll, as in Flash, where htmlText puts the
+			// caret at the end
+			var scrollToCaret = __scrollToCaret;
+			__scrollToCaret = false;
+
+			if (scrollToCaret || (stage != null && stage.focus == this))
 			{
 				setSelection(__selectionIndex, __caretIndex);
 			}
@@ -2821,11 +2871,18 @@ class TextField extends InteractiveObject
 	@:noCompletion private override function get_height():Float
 	{
 		__updateLayout();
-		return __textEngine.height * Math.abs(scaleY);
+		return __textEngine.height * Math.abs(__scaleY);
 	}
 
 	@:noCompletion private override function set_height(value:Float):Float
 	{
+		if (value < 0.0)
+		{
+			// ignore negative values completely, and keep the current size
+			// negative values may be achieved by setting scaleY, though
+			return __textEngine.height * Math.abs(__scaleY);
+		}
+
 		if (value != __textEngine.height)
 		{
 			__setTransformDirty();
@@ -2836,7 +2893,7 @@ class TextField extends InteractiveObject
 			__textEngine.height = value;
 		}
 
-		return __textEngine.height * Math.abs(scaleY);
+		return __textEngine.height * Math.abs(__scaleY);
 	}
 
 	@:noCompletion private function get_htmlText():String
@@ -2852,6 +2909,10 @@ class TextField extends InteractiveObject
 			error.errorID = 2007;
 			throw error;
 		}
+
+		// Whether the field was laid out with the text that it has, or already follows what is appended
+		var isShown = !__layoutDirty || __scrollToCaret;
+		var previousText:String = __text;
 
 		if (!__isHTML || __text != value)
 		{
@@ -2905,6 +2966,12 @@ class TextField extends InteractiveObject
 		#else
 		__updateText(value);
 		#end
+
+		// A log that grows by htmlText += follows what is appended, as with appendText()
+		__scrollToCaret = isShown
+			&& previousText.length > 0
+			&& __text.length > previousText.length
+			&& StringTools.startsWith(__text, previousText);
 
 		return value;
 	}
@@ -3012,7 +3079,19 @@ class TextField extends InteractiveObject
 			__dirty = true;
 			__setRenderDirty();
 			__textEngine.scrollH = value;
-			dispatchEvent(new Event(Event.SCROLL));
+
+			#if openfl_pool_events
+			var scrollEvent = Event.__pool.get();
+			scrollEvent.type = Event.SCROLL;
+			#else
+			var scrollEvent = new Event(Event.SCROLL);
+			#end
+
+			dispatchEvent(scrollEvent);
+
+			#if openfl_pool_events
+			Event.__pool.release(scrollEvent);
+			#end
 		}
 
 		return __textEngine.scrollH;
@@ -3035,7 +3114,19 @@ class TextField extends InteractiveObject
 			__dirty = true;
 			__setRenderDirty();
 			__textEngine.scrollV = value;
-			dispatchEvent(new Event(Event.SCROLL));
+
+			#if openfl_pool_events
+			var scrollEvent = Event.__pool.get();
+			scrollEvent.type = Event.SCROLL;
+			#else
+			var scrollEvent = new Event(Event.SCROLL);
+			#end
+
+			dispatchEvent(scrollEvent);
+
+			#if openfl_pool_events
+			Event.__pool.release(scrollEvent);
+			#end
 		}
 
 		return __textEngine.scrollV;
@@ -3166,6 +3257,7 @@ class TextField extends InteractiveObject
 		range.end = utfValue.length;
 
 		__isHTML = false;
+		__scrollToCaret = false;
 
 		__updateText(value);
 
@@ -3193,6 +3285,42 @@ class TextField extends InteractiveObject
 		return __textFormat.color = value;
 	}
 
+	@:noCompletion private var __selectionHighlightColor:Int = 0x000000;
+
+	@:noCompletion private function get_selectionHighlightColor():Int
+	{
+		return __selectionHighlightColor;
+	}
+
+	@:noCompletion private function set_selectionHighlightColor(value:Int):Int
+	{
+		if (value != __selectionHighlightColor)
+		{
+			__dirty = true;
+			__setRenderDirty();
+		}
+
+		return __selectionHighlightColor = value;
+	}
+
+	@:noCompletion private var __selectionTextColor:Int = 0xffffff;
+
+	@:noCompletion private function get_selectionTextColor():Int
+	{
+		return __selectionTextColor;
+	}
+
+	@:noCompletion private function set_selectionTextColor(value:Int):Int
+	{
+		if (value != __selectionTextColor)
+		{
+			__dirty = true;
+			__setRenderDirty();
+		}
+
+		return __selectionTextColor = value;
+	}
+
 	@:noCompletion private function get_textWidth():Float
 	{
 		__updateLayout();
@@ -3203,6 +3331,16 @@ class TextField extends InteractiveObject
 	{
 		__updateLayout();
 		return __textEngine.textHeight;
+	}
+
+	@:noCompletion private function get_thickness():Float
+	{
+		return __thickness;
+	}
+
+	@:noCompletion private function set_thickness(value:Float):Float
+	{
+		return __thickness = value < -200 ? -200 : (value > 200 ? 200 : value);
 	}
 
 	@:noCompletion private function get_type():TextFieldType
@@ -3247,14 +3385,21 @@ class TextField extends InteractiveObject
 		return __textEngine.type;
 	}
 
-	override private function get_width():Float
+	@:noCompletion override private function get_width():Float
 	{
 		__updateLayout();
 		return __textEngine.width * Math.abs(__scaleX);
 	}
 
-	override private function set_width(value:Float):Float
+	@:noCompletion override private function set_width(value:Float):Float
 	{
+		if (value < 0.0)
+		{
+			// ignore negative values completely, and keep the current size
+			// negative values may be achieved by setting scaleX, though
+			return __textEngine.width * Math.abs(__scaleX);
+		}
+
 		if (value != __textEngine.width)
 		{
 			__setTransformDirty();
@@ -3406,15 +3551,25 @@ class TextField extends InteractiveObject
 				{
 					upPos = __getPositionByIdentifier(mouseX + scrollH, mouseY, false);
 				}
-				var leftPos:Int = Std.int(Math.min(__selectionIndex, upPos));
-				var rightPos:Int = Std.int(Math.max(__selectionIndex, upPos));
+				// The range must cover the selection this double or triple click ALREADY
+				// made on mouse down, not just one end of it. `this_onMouseDown` finishes
+				// with `setSelection(__caretIndex, __selectionIndex)`, and setSelection
+				// assigns `__selectionIndex = begin` and `__caretIndex = end`, so by the
+				// time we get here `__selectionIndex` is the LEFT edge of the word. On a
+				// double click with no drag, `upPos` is that same left edge, so
+				// min(left, left) and max(left, left) both collapse to it and the word
+				// that was selected on mouse down is thrown away on mouse up.
+				//
+				// Taking both ends keeps the word and still extends it when the pointer
+				// has been dragged past either side, which is what this block is for.
+				var loSel:Int = Std.int(Math.min(__selectionIndex, __caretIndex));
+				var hiSel:Int = Std.int(Math.max(__selectionIndex, __caretIndex));
+				var leftPos:Int = Std.int(Math.min(loSel, upPos));
+				var rightPos:Int = Std.int(Math.max(hiSel, upPos));
 
 				__selectionIndex = leftPos;
 				__caretIndex = rightPos;
 			}
-
-			__wordSelection = false;
-			__lineSelection = false;
 
 			if (__inputEnabled)
 			{
@@ -3431,6 +3586,15 @@ class TextField extends InteractiveObject
 				#end
 			}
 		}
+
+		// OUTSIDE the focus test, deliberately. Everything above is guarded by
+		// `stage.focus == this`, and a TextField wrapped by a component library is often
+		// not what holds stage focus, so these flags could stay true after the click that
+		// set them and make the NEXT single click take the word or line branch. They
+		// describe this one gesture and nothing else, so they are cleared whichever
+		// object has focus.
+		__wordSelection = false;
+		__lineSelection = false;
 	}
 
 	@:noCompletion private function this_onAddedToStage(event:Event):Void
@@ -3575,7 +3739,19 @@ class TextField extends InteractiveObject
 					{
 						__replaceSelectedText("\n", true);
 
-						dispatchEvent(new Event(Event.CHANGE, true));
+						#if openfl_pool_events
+						var changeEvent = Event.__pool.get();
+						changeEvent.type = Event.CHANGE;
+						changeEvent.bubbles = true;
+						#else
+						var changeEvent = new Event(Event.CHANGE, true);
+						#end
+
+						dispatchEvent(changeEvent);
+
+						#if openfl_pool_events
+						Event.__pool.release(changeEvent);
+						#end
 					}
 				}
 				else
@@ -3595,7 +3771,19 @@ class TextField extends InteractiveObject
 					replaceSelectedText("");
 					__selectionIndex = __caretIndex;
 
-					dispatchEvent(new Event(Event.CHANGE, true));
+					#if openfl_pool_events
+					var changeEvent = Event.__pool.get();
+					changeEvent.type = Event.CHANGE;
+					changeEvent.bubbles = true;
+					#else
+					var changeEvent = new Event(Event.CHANGE, true);
+					#end
+
+					dispatchEvent(changeEvent);
+
+					#if openfl_pool_events
+					Event.__pool.release(changeEvent);
+					#end
 				}
 				else
 				{
@@ -3614,7 +3802,19 @@ class TextField extends InteractiveObject
 					replaceSelectedText("");
 					__selectionIndex = __caretIndex;
 
-					dispatchEvent(new Event(Event.CHANGE, true));
+					#if openfl_pool_events
+					var changeEvent = Event.__pool.get();
+					changeEvent.type = Event.CHANGE;
+					changeEvent.bubbles = true;
+					#else
+					var changeEvent = new Event(Event.CHANGE, true);
+					#end
+
+					dispatchEvent(changeEvent);
+
+					#if openfl_pool_events
+					Event.__pool.release(changeEvent);
+					#end
 				}
 				else
 				{
@@ -3744,7 +3944,20 @@ class TextField extends InteractiveObject
 						Clipboard.text = __text.substring(__caretIndex, __selectionIndex);
 
 						replaceSelectedText("");
-						dispatchEvent(new Event(Event.CHANGE, true));
+
+						#if openfl_pool_events
+						var changeEvent = Event.__pool.get();
+						changeEvent.type = Event.CHANGE;
+						changeEvent.bubbles = true;
+						#else
+						var changeEvent = new Event(Event.CHANGE, true);
+						#end
+
+						dispatchEvent(changeEvent);
+
+						#if openfl_pool_events
+						Event.__pool.release(changeEvent);
+						#end
 					}
 				}
 				#end
@@ -3765,7 +3978,19 @@ class TextField extends InteractiveObject
 						{
 							__replaceSelectedText(clipboardText, true);
 
-							dispatchEvent(new Event(Event.CHANGE, true));
+							#if openfl_pool_events
+							var changeEvent = Event.__pool.get();
+							changeEvent.type = Event.CHANGE;
+							changeEvent.bubbles = true;
+							#else
+							var changeEvent = new Event(Event.CHANGE, true);
+							#end
+
+							dispatchEvent(changeEvent);
+
+							#if openfl_pool_events
+							Event.__pool.release(changeEvent);
+							#end
 						}
 					}
 				}
@@ -3793,7 +4018,19 @@ class TextField extends InteractiveObject
 		__replaceSelectedText(value, true);
 
 		// TODO: Dispatch change if at max chars?
-		dispatchEvent(new Event(Event.CHANGE, true));
+		#if openfl_pool_events
+		var changeEvent = Event.__pool.get();
+		changeEvent.type = Event.CHANGE;
+		changeEvent.bubbles = true;
+		#else
+		var changeEvent = new Event(Event.CHANGE, true);
+		#end
+
+		dispatchEvent(changeEvent);
+
+		#if openfl_pool_events
+		Event.__pool.release(changeEvent);
+		#end
 	}
 }
 #else

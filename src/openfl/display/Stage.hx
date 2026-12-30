@@ -332,6 +332,13 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	#end
 
 	/**
+		The browser zoom factor, which Starling multiplies into its content
+		scale. OpenFL renders at the window's own scale, so this is always 1,
+		as in AIR.
+	**/
+	public var browserZoomFactor(get, never):Float;
+
+	/**
 		Specifies the effective pixel scaling factor of the stage. This
 		value is 1 on standard screens and HiDPI (Retina display)
 		screens. When the stage is rendered on HiDPI screens the pixel
@@ -909,6 +916,18 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	public var supportedOrientations(get, never):Vector<StageOrientation>;
 
 	/**
+		This represents current state of vsync of underlying graphics solution.
+		We can enable/disable vsync, so we would immediately render without
+		waiting for next VSYNC'ed state. Reading the property is valid at
+		anytime. However, setting the property is valid only after the
+		`VsyncStateChangeAvailabilityEvent` has fired.
+
+		_OpenFL target support:_ Not currently supported, except when targeting
+		Flash or AIR. Setting the property has no effect.
+	**/
+	public var vsyncEnabled(get, set):Bool;
+
+	/**
 		The associated Lime Window instance for this Stage.
 	**/
 	public var window(default, null):Window;
@@ -1021,6 +1040,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	@:noCompletion private var __quality:StageQuality;
 	@:noCompletion private var __renderer:DisplayObjectRenderer;
 	@:noCompletion private var __rendering:Bool;
+	@:noCompletion private static var __contextStage:Stage;
 	@:noCompletion private var __rollOutStack:Array<DisplayObject>;
 	@:noCompletion private var __scaleMode:StageScaleMode;
 	@:noCompletion private var __stack:Array<DisplayObject>;
@@ -1028,6 +1048,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	@:noCompletion private var __transparent:Bool;
 	@:noCompletion private var __uncaughtErrorEvents:UncaughtErrorEvents;
 	@:noCompletion private var __wasDirty:Bool;
+	@:noCompletion private var __vsyncEnabled:Bool = false;
 	@:noCompletion private var __wasFullscreen:Bool;
 	#if lime
 	@:noCompletion private var __primaryTouch:Touch;
@@ -1048,6 +1069,9 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			"color": {
 				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_color (); }"),
 				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_color (v); }")
+			},
+			"browserZoomFactor": {
+				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_browserZoomFactor (); }")
 			},
 			"contentsScaleFactor": {
 				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_contentsScaleFactor (); }")
@@ -1077,6 +1101,10 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			"scaleMode": {
 				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_scaleMode (); }"),
 				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_scaleMode (v); }")
+			},
+			"vsyncEnabled": {
+				get: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function () { return this.get_vsyncEnabled (); }"),
+				set: untyped #if haxe4 js.Syntax.code #else __js__ #end ("function (v) { return this.set_vsyncEnabled (v); }")
 			},
 		});
 	}
@@ -1119,6 +1147,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		}
 
 		this.stage = this;
+		__root = this;
 
 		align = StageAlign.TOP_LEFT;
 		allowsFullScreen = true;
@@ -1232,7 +1261,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 
 		if (Lib.current.stage == null)
 		{
-			stage.addChild(Lib.current);
+			stage.__addChild(Lib.current);
 		}
 
 		#if commonjs
@@ -1240,7 +1269,7 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		{
 			DisplayObject.__initStage = this;
 			var sprite:Sprite = cast Type.createInstance(documentClass, []);
-			// addChild (sprite); // done by init stage
+			// __addChild (sprite); // done by init stage
 			sprite.dispatchEvent(new Event(Event.ADDED_TO_STAGE, false, false));
 		}
 
@@ -1249,6 +1278,9 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			app.addModule(this);
 			app.exec();
 		}
+
+		Lib.current.__loaderInfo.dispatchEvent(new openfl.events.Event(openfl.events.Event.INIT));
+		Lib.current.__loaderInfo.dispatchEvent(new openfl.events.Event(openfl.events.Event.COMPLETE));
 		#end
 	}
 
@@ -1334,6 +1366,24 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	public function setOrientation(newOrientation:StageOrientation):Void {}
 
 	@SuppressWarnings("checkstyle:Dynamic")
+	@:noCompletion private function __broadcastsOffStage():Bool
+	{
+		#if lime
+		if (window != null && window.application != null)
+		{
+			for (window in window.application.windows)
+			{
+				#if lime_skip_invisible_windows
+				if (!window.visible) continue;
+				#end
+				if (window.context == null) continue;
+				return window == this.window;
+			}
+		}
+		#end
+		return true;
+	}
+
 	@:noCompletion private function __broadcastEvent(event:Event):Void
 	{
 		if (DisplayObject.__broadcastEvents.exists(event.type))
@@ -1342,10 +1392,8 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 
 			for (dispatcher in dispatchers)
 			{
-				// TODO: Way to resolve dispatching occurring if object not on stage
-				// and there are multiple stage objects running in HTML5?
-
-				if (dispatcher.stage == this || dispatcher.stage == null)
+				// An object on no stage gets the event once, from the first stage
+				if (dispatcher.stage == this || (dispatcher.stage == null && __broadcastsOffStage()))
 				{
 					if (__uncaughtErrorEvents.__enabled)
 					{
@@ -1873,16 +1921,16 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 								var currentParent = current.parent;
 								if (currentParent != null && currentParent.tabChildren)
 								{
-									var currentIndex = currentParent.getChildIndex(current);
+									var currentIndex = currentParent.__children.indexOf(current);
 									if (currentIndex == -1)
 									{
 										current = currentParent;
 										continue;
 									}
 									var i = currentIndex + nextOffset;
-									while (modifier.shiftKey ? (i >= 0) : (i < currentParent.numChildren))
+									while (modifier.shiftKey ? (i >= 0) : (i < currentParent.__children.length))
 									{
-										var sibling = currentParent.getChildAt(i);
+										var sibling = currentParent.__children[i];
 										if ((sibling is InteractiveObject))
 										{
 											var interactiveSibling = cast(sibling, InteractiveObject);
@@ -1988,17 +2036,65 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 							case Keyboard.C:
 								// flash docs say that bubbles and cancelable
 								// are false, but they're actually true
+								#if openfl_pool_events
+								var copyEvent = Event.__pool.get();
+								copyEvent.type = Event.COPY;
+								copyEvent.bubbles = true;
+								copyEvent.cancelable = true;
+								#else
 								var copyEvent = new Event(Event.COPY, true, true);
+								#end
+
 								focus.dispatchEvent(copyEvent);
+
+								#if openfl_pool_events
+								Event.__pool.release(copyEvent);
+								#end
 							case Keyboard.X:
+								#if openfl_pool_events
+								var cutEvent = Event.__pool.get();
+								cutEvent.type = Event.CUT;
+								cutEvent.bubbles = true;
+								cutEvent.cancelable = true;
+								#else
 								var cutEvent = new Event(Event.CUT, true, true);
+								#end
+
 								focus.dispatchEvent(cutEvent);
+
+								#if openfl_pool_events
+								Event.__pool.release(cutEvent);
+								#end
 							case Keyboard.V:
+								#if openfl_pool_events
+								var pasteEvent = Event.__pool.get();
+								pasteEvent.type = Event.PASTE;
+								pasteEvent.bubbles = true;
+								pasteEvent.cancelable = true;
+								#else
 								var pasteEvent = new Event(Event.PASTE, true, true);
+								#end
+
 								focus.dispatchEvent(pasteEvent);
+
+								#if openfl_pool_events
+								Event.__pool.release(pasteEvent);
+								#end
 							case Keyboard.A:
+								#if openfl_pool_events
+								var selectAllEvent = Event.__pool.get();
+								selectAllEvent.type = Event.SELECT_ALL;
+								selectAllEvent.bubbles = true;
+								selectAllEvent.cancelable = true;
+								#else
 								var selectAllEvent = new Event(Event.SELECT_ALL, true, true);
+								#end
+
 								focus.dispatchEvent(selectAllEvent);
+
+								#if openfl_pool_events
+								Event.__pool.release(selectAllEvent);
+								#end
 						}
 					}
 				}
@@ -2285,10 +2381,12 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 
 	@:noCompletion private function __renderAfterEvent():Void
 	{
+		var contextStage = __contextStage;
 		#if (cpp || hl || neko)
 		// TODO: should Lime have a public API to force rendering?
 		window.__backend.render();
 		#end
+		__contextStage = context3D != null ? this : null;
 		var cancelled = __render(window.context);
 		#if (cpp || hl || neko)
 		if (!cancelled)
@@ -2296,6 +2394,38 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			window.__backend.contextFlip();
 		}
 		#end
+		__endContext(contextStage);
+	}
+
+	// Each window has its own OpenGL context, and OpenFL tracks which one is current, or
+	// null when it cannot know, so that a Context3D used outside of its own window's
+	// render makes its context current first
+	@:noCompletion private function __makeContextCurrent():Void
+	{
+		#if (cpp || hl || neko)
+		if (window != null && window.__backend.handle != null)
+		{
+			window.__backend.render();
+		}
+		#end
+		__contextStage = this;
+	}
+
+	// Makes this stage's context current, returning the stage whose context was current,
+	// to make current again once done
+	@:noCompletion private function __beginContext():Stage
+	{
+		var contextStage = __contextStage;
+		if (contextStage != this) __makeContextCurrent();
+		return contextStage;
+	}
+
+	@:noCompletion private static function __endContext(contextStage:Stage):Void
+	{
+		if (contextStage != null && contextStage != __contextStage)
+		{
+			contextStage.__makeContextCurrent();
+		}
 	}
 
 	@:noCompletion private function __render(context:RenderContext):Bool
@@ -2336,6 +2466,12 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		#end
 
 		#if lime
+		// Code run for this frame may have used another window's context
+		if (context3D != null && __contextStage != this)
+		{
+			__makeContextCurrent();
+		}
+
 		if (__renderer != null)
 		{
 			if (context3D != null)
@@ -2409,6 +2545,8 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	{
 		if (__rendering) return;
 		__rendering = true;
+		// Lime made this window's context current to render it
+		__contextStage = context3D != null ? this : null;
 
 		#if hxtelemetry
 		Telemetry.__advanceFrame();
@@ -2455,6 +2593,8 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			window.onRender.cancel();
 		}
 
+		// Lime makes the next window's context current, or the main window's
+		__contextStage = null;
 		__rendering = false;
 	}
 
@@ -2573,6 +2713,11 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		if (this.window == window)
 		{
 			this.window = null;
+		}
+
+		if (__contextStage == this)
+		{
+			__contextStage = null;
 		}
 
 		__primaryTouch = null;
@@ -2790,6 +2935,8 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 			__dispatchEvent(new FullScreenEvent(FullScreenEvent.FULL_SCREEN, false, false, false, true));
 		}
 	}
+	#else // lime
+	@:noCompletion private function __renderAfterEvent():Void {}
 	#end
 
 	@:noCompletion private function __onMouse(type:String, x:Float, y:Float, button:Int):Void
@@ -3603,6 +3750,8 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		var windowWidth = Std.int(window.width * window.scale);
 		var windowHeight = Std.int(window.height * window.scale);
 
+		__contentsScaleFactor = window.scale;
+
 		__displayMatrix.identity();
 
 		// Assuming `fullScreenSourceRect` ignores `stageScaleMode`
@@ -3931,6 +4080,11 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 		return value;
 	}
 
+	@:noCompletion private function get_browserZoomFactor():Float
+	{
+		return 1;
+	}
+
 	@:noCompletion private function get_contentsScaleFactor():Float
 	{
 		return __contentsScaleFactor;
@@ -4170,6 +4324,17 @@ class Stage extends DisplayObjectContainer #if lime implements IModule #end
 	@:noCompletion private override function get_tabEnabled():Bool
 	{
 		return false;
+	}
+
+	@:noCompletion private function get_vsyncEnabled():Bool
+	{
+		return __vsyncEnabled;
+	}
+
+	@:noCompletion private function set_vsyncEnabled(value:Bool):Bool
+	{
+		// not available to change, so do nothing
+		return __vsyncEnabled;
 	}
 
 	@:noCompletion private override function set_tabEnabled(value:Bool):Bool

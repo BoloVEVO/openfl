@@ -112,6 +112,7 @@ import js.Browser;
 @:fileXml('tags="haxe,release"')
 @:noDebug
 #end
+@:access(openfl.events.Event)
 class LoaderInfo extends EventDispatcher
 {
 	@:noCompletion private static var __rootURL:String = #if (js && html5) (Browser.supported ? Browser.document.URL : "") #else "" #end;
@@ -388,6 +389,7 @@ class LoaderInfo extends EventDispatcher
 	public var width(default, null):Int = -1;
 
 	@:noCompletion private var __completed:Bool;
+	@:noCompletion private var __completeListeners:Array<Dynamic>;
 
 	@:noCompletion private function new()
 	{
@@ -424,6 +426,9 @@ class LoaderInfo extends EventDispatcher
 	{
 		if (!__completed)
 		{
+			var listeners = __eventMap != null ? __eventMap.get(Event.COMPLETE) : null;
+			__completeListeners = listeners != null ? [for (listener in listeners) listener] : null;
+
 			if (bytesLoaded < bytesTotal)
 			{
 				bytesLoaded = bytesTotal;
@@ -432,7 +437,56 @@ class LoaderInfo extends EventDispatcher
 			__update(bytesLoaded, bytesTotal);
 			__completed = true;
 
-			dispatchEvent(new Event(Event.COMPLETE));
+			#if openfl_pool_events
+			var completeEvent = Event.__pool.get();
+			completeEvent.type = Event.COMPLETE;
+			#else
+			var completeEvent = new Event(Event.COMPLETE);
+			#end
+
+			dispatchEvent(completeEvent);
+
+			#if openfl_pool_events
+			Event.__pool.release(completeEvent);
+			#end
+		}
+	}
+
+	/**
+		Dispatches `Event.INIT` and `Event.COMPLETE` for the listeners that the main class
+		added, as it is created after the assets are loaded. The listeners that got
+		`Event.COMPLETE` from `__complete()`, as those of a preloader, don't get it again.
+	**/
+	@:noCompletion private function __start():Void
+	{
+		dispatchEvent(new Event(Event.INIT));
+
+		var listeners = __eventMap != null ? __eventMap.get(Event.COMPLETE) : null;
+		if (listeners == null) return;
+
+		var notified = [
+			for (listener in listeners)
+				if (__completeListeners != null && __completeListeners.indexOf(listener) != -1) listener
+		];
+		__completeListeners = null;
+
+		var callbacks:Array<Dynamic->Void> = [];
+		for (listener in notified)
+		{
+			var callback = listener.callback;
+			#if (js && html5)
+			if (listener.weakRefCallback != null) callback = listener.weakRefCallback.deref();
+			#end
+			callbacks.push(callback);
+			if (callback != null) removeEventListener(Event.COMPLETE, callback, listener.useCapture);
+		}
+
+		dispatchEvent(new Event(Event.COMPLETE));
+
+		for (i in 0...notified.length)
+		{
+			if (callbacks[i] == null) continue;
+			addEventListener(Event.COMPLETE, callbacks[i], notified[i].useCapture, notified[i].priority, notified[i].useWeakReference);
 		}
 	}
 
@@ -441,7 +495,20 @@ class LoaderInfo extends EventDispatcher
 		this.bytesLoaded = bytesLoaded;
 		this.bytesTotal = bytesTotal;
 
-		dispatchEvent(new ProgressEvent(ProgressEvent.PROGRESS, false, false, bytesLoaded, bytesTotal));
+		#if openfl_pool_events
+		var progressEvent = ProgressEvent.__pool.get();
+		progressEvent.type = ProgressEvent.PROGRESS;
+		progressEvent.bytesLoaded = bytesLoaded;
+		progressEvent.bytesTotal = bytesTotal;
+		#else
+		var progressEvent = new ProgressEvent(ProgressEvent.PROGRESS, false, false, bytesLoaded, bytesTotal);
+		#end
+
+		dispatchEvent(progressEvent);
+
+		#if openfl_pool_events
+		ProgressEvent.__pool.release(progressEvent);
+		#end
 	}
 }
 #else

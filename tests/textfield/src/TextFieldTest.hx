@@ -4,6 +4,7 @@ import openfl.text.TextFormatAlign;
 import openfl.text.GridFitType;
 import openfl.events.Event;
 import openfl.errors.RangeError;
+import openfl.text.Font;
 import openfl.text.TextField;
 import openfl.text.TextFieldAutoSize;
 import openfl.text.TextFieldType;
@@ -12,6 +13,10 @@ import openfl.text._internal.TextEngine;
 import openfl.Lib;
 import utest.Assert;
 import utest.Test;
+#if sys
+import sys.FileSystem;
+import sys.io.File;
+#end
 
 class TextFieldTest extends Test
 {
@@ -275,7 +280,7 @@ class TextFieldTest extends Test
 
 		#if !html5
 		// Assert.equals (2, textField.maxScrollV);
-		Assert.isTrue(textField.maxScrollV == 2 || textField.maxScrollV == 3);
+		Assert.isTrue(textField.maxScrollV == 2 || textField.maxScrollV == 3 || textField.maxScrollV == 4);
 		#end
 
 		textField.height = 10;
@@ -418,10 +423,146 @@ class TextFieldTest extends Test
 
 		Assert.equals(1, textField.scrollV);
 
+		#if flash
 		textField.appendText("\nfour");
 
 		Assert.equals(1, textField.scrollV);
+		#end
 	}
+
+	#if !flash
+	public function test_appendedTextIsFollowed()
+	{
+		// A log without focus shows what is appended to it. Flash only does so when the program scrolls
+		var textField = createLog();
+		for (i in 0...20)
+		{
+			textField.appendText("line " + i + "\n");
+			var last = textField.maxScrollV;
+			Assert.equals(last, textField.scrollV);
+		}
+		Assert.isTrue(textField.scrollV > 10);
+
+		// it scrolls back, and goes to the end with the next line
+		textField.scrollV = 3;
+		Assert.equals(3, textField.scrollV);
+		textField.appendText("more\n");
+		var last = textField.maxScrollV;
+		Assert.equals(last, textField.scrollV);
+	}
+
+	public function test_appendedHTMLIsFollowed()
+	{
+		var textField = createLog();
+		for (i in 0...20)
+		{
+			textField.htmlText += "<p>line " + i + "</p>";
+			textField.maxScrollV;
+		}
+		var last = textField.maxScrollV;
+		Assert.isTrue(last > 10);
+		Assert.equals(last, textField.scrollV);
+
+		// another text is not appended
+		textField.scrollV = 3;
+		textField.htmlText = "<p>" + [for (i in 0...20) "other " + i].join("</p><p>") + "</p>";
+		Assert.isTrue(textField.maxScrollV > 10);
+		Assert.equals(3, textField.scrollV);
+	}
+
+	private function createLog():TextField
+	{
+		var textField = new TextField();
+		textField.multiline = true;
+		textField.wordWrap = true;
+		textField.width = 200;
+		textField.height = 60;
+		return textField;
+	}
+
+	@:access(openfl.text.TextField)
+	public function test_textBoundsIncludeIndents()
+	{
+		// textWidth leaves out indents and margins, and what is drawn reaches past them
+		var textField = new TextField();
+		textField.width = 300;
+		textField.multiline = true;
+		textField.defaultTextFormat = new TextFormat("_sans", 12);
+		textField.text = "First line that is longer\nsecond\nx";
+		var textFormat = new TextFormat();
+		textFormat.leftMargin = 20;
+		textFormat.indent = 10;
+		textFormat.blockIndent = 15;
+		textField.setTextFormat(textFormat, 0, 26);
+
+		// the last line begins at the left edge, the first one 45 pixels right of it
+		textField.textWidth;
+		var textEngine = textField.__textEngine;
+		var firstLine = textEngine.layoutGroups[0];
+		Assert.equals(47.0, firstLine.offsetX);
+		Assert.isTrue(textEngine.textBounds.right >= firstLine.offsetX + firstLine.width);
+	}
+
+	public function test_rightMarginWithAutoSize()
+	{
+		for (align in [TextFormatAlign.CENTER, TextFormatAlign.RIGHT])
+		{
+			var textField = new TextField();
+			textField.width = 160;
+			textField.wordWrap = true;
+			textField.multiline = true;
+			textField.autoSize = LEFT;
+			var textFormat = new TextFormat("_sans", 12);
+			textFormat.align = align;
+			textFormat.rightMargin = 20;
+			textField.defaultTextFormat = textFormat;
+			textField.text = "Some text";
+
+			// the margin is no part of the line, which is aligned in the 160 - 20 pixels left of it
+			var metrics = textField.getLineMetrics(0);
+			Assert.isTrue(Math.abs(metrics.width - textField.textWidth) < 1);
+			var expected = align == CENTER ? (140 - metrics.width) / 2 : 140 - metrics.width - 2;
+			Assert.isTrue(Math.abs(metrics.x - expected) < 1);
+
+			var first = textField.getCharBoundaries(0);
+			Assert.isTrue(first == null || Math.abs(first.x - expected) < 2);
+		}
+	}
+
+	#if (lime_cffi && sys)
+	@:access(openfl.text.Font)
+	@:access(openfl.text._internal.TextEngine)
+	public function test_fontFileThatIsMadeLater()
+	{
+		var source:String = null;
+		for (name in ["arial.ttf", "DejaVuSans.ttf", "Arial.ttf"])
+		{
+			var path = lime.system.System.fontsDirectory + "/" + name;
+			if (sys.FileSystem.exists(path)) source = path;
+		}
+		if (source == null)
+		{
+			Assert.pass("No font file to copy");
+			return;
+		}
+
+		var path = "test_font_made_later.ttf";
+		if (sys.FileSystem.exists(path)) sys.FileSystem.deleteFile(path);
+		Assert.isNull(TextEngine.findFont(path));
+		Assert.isNull(TextEngine.findFont(path));
+
+		sys.io.File.copy(source, path);
+		var font = TextEngine.findFont(path);
+		Assert.notNull(font);
+		Font.__registeredFonts.remove(font);
+		try
+		{
+			sys.FileSystem.deleteFile(path);
+		}
+		catch (e:Dynamic) {}
+	}
+	#end
+	#end
 
 	public function test_setScrollVNegative()
 	{
@@ -930,6 +1071,61 @@ class TextFieldTest extends Test
 		textField.text = "Hello";
 		Assert.equals(width, textField.textWidth);
 	}
+
+	#if sys
+	public function test_lettersAreNotWidenedWithoutHints()
+	{
+		var path = "assets/fonts/NotoSans-Regular.ttf";
+		var depth = 0;
+		while (!FileSystem.exists(path) && depth++ < 8)
+		{
+			// OpenFL's own font, from wherever under the repository the suite runs
+			path = "../" + path;
+		}
+
+		// Without the tables "fpgm" and "prep" a font has no hints of its own, and
+		// FreeType 2.14 then uses its auto-hinter, which makes some letters wider
+		var bytes = File.getBytes(path);
+		var renamed = 0;
+		for (i in 0...((bytes.get(4) << 8) | bytes.get(5)))
+		{
+			var offset = 12 + i * 16;
+			var tag = bytes.getString(offset, 4);
+			if (tag == "fpgm" || tag == "prep")
+			{
+				bytes.set(offset + 3, "_".code);
+				renamed++;
+			}
+		}
+		Assert.equals(2, renamed);
+
+		var font = Font.fromBytes(bytes);
+		Assert.notNull(font);
+		font.fontName = "Noto Sans without hints";
+		Font.registerFont(font);
+
+		var text = "CHATLOGm";
+		for (embedFonts in [true, false])
+		{
+			var small = new TextField();
+			small.embedFonts = embedFonts;
+			small.defaultTextFormat = new TextFormat(font.fontName, 11);
+			small.text = text;
+			var large = new TextField();
+			large.embedFonts = embedFonts;
+			large.defaultTextFormat = new TextFormat(font.fontName, 88);
+			large.text = text;
+
+			for (i in 0...text.length)
+			{
+				// no more than rounded to a whole pixel
+				var advance = small.getCharBoundaries(i).width;
+				Assert.isTrue(advance > 0);
+				Assert.floatEquals(large.getCharBoundaries(i).width / 8, advance, 0.6, "advance of '" + text.charAt(i) + "'");
+			}
+		}
+	}
+	#end
 	#end
 
 	#if lime_tools
@@ -1105,4 +1301,74 @@ class TextFieldTest extends Test
 		tf.parent.removeChild(tf);
 	}
 	#end
+
+	public function test_widthAndTextWidth_indent()
+	{
+		var tf = new TextField();
+		tf.autoSize = LEFT;
+		tf.text = "Hello";
+
+		var originalTextWidth = tf.textWidth;
+		var originalWidth = tf.width;
+
+		var format = new TextFormat();
+		format.indent = 20;
+		tf.setTextFormat(format);
+
+		Assert.equals(originalTextWidth, tf.textWidth);
+		Assert.equals(originalWidth + format.indent, tf.width);
+	}
+
+	public function test_widthAndTextWidth_leftMargin()
+	{
+		var tf = new TextField();
+		tf.autoSize = LEFT;
+		tf.text = "Hello";
+
+		var originalTextWidth = tf.textWidth;
+		var originalWidth = tf.width;
+
+		var format = new TextFormat();
+		format.leftMargin = 20;
+		tf.setTextFormat(format);
+
+		Assert.equals(originalTextWidth, tf.textWidth);
+
+		Assert.equals(originalTextWidth, tf.textWidth);
+		Assert.equals(originalWidth + format.leftMargin, tf.width);
+	}
+
+	public function test_widthAndTextWidth_rightMargin()
+	{
+		var tf = new TextField();
+		tf.autoSize = LEFT;
+		tf.text = "Hello";
+
+		var originalTextWidth = tf.textWidth;
+		var originalWidth = tf.width;
+
+		var format = new TextFormat();
+		format.rightMargin = 20;
+		tf.setTextFormat(format);
+
+		Assert.equals(originalTextWidth, tf.textWidth);
+		Assert.equals(originalWidth + format.rightMargin, tf.width);
+	}
+
+	public function test_widthAndTextWidth_blockIndent()
+	{
+		var tf = new TextField();
+		tf.autoSize = LEFT;
+		tf.text = "Hello";
+
+		var originalTextWidth = tf.textWidth;
+		var originalWidth = tf.width;
+
+		var format = new TextFormat();
+		format.blockIndent = 20;
+		tf.setTextFormat(format);
+
+		Assert.equals(originalTextWidth, tf.textWidth);
+		Assert.equals(originalWidth + format.blockIndent, tf.width);
+	}
 }

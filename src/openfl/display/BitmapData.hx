@@ -127,6 +127,7 @@ import openfl.display._internal.stats.DrawCallContext;
 @:access(openfl.display.DisplayObjectShader)
 @:access(openfl.display.Graphics)
 @:access(openfl.display.Shader)
+@:access(openfl.display.Stage)
 @:access(openfl.filters.BitmapFilter)
 @:access(openfl.geom.ColorTransform)
 @:access(openfl.geom.Matrix)
@@ -208,6 +209,8 @@ class BitmapData implements IBitmapDrawable
 	@:noCompletion private var __isMask:Bool;
 	@:noCompletion private var __isValid:Bool;
 	@:noCompletion private var __mask:DisplayObject;
+	@:noCompletion private var __otherTextures:Array<TextureBase>;
+	@:noCompletion private var __otherTextureVersions:Array<Int>;
 	@:noCompletion private var __renderable:Bool;
 	@:noCompletion private var __renderTransform:Matrix;
 	@:noCompletion private var __scrollRect:Rectangle;
@@ -746,7 +749,7 @@ class BitmapData implements IBitmapDrawable
 	**/
 	public function dispose():Void
 	{
-		#if (js && html5)
+		#if (js && html5 && lime)
 		// if this BitmapData was created with Assets.getBitmapData(), then
 		// don't destroy the underlying image buffer.
 		// on html5, images are loaded asynchronously, and cloning is too
@@ -788,6 +791,8 @@ class BitmapData implements IBitmapDrawable
 		__framebufferContext = null;
 		__texture = null;
 		__textureContext = null;
+		__otherTextures = null;
+		__otherTextureVersions = null;
 
 		// if (__texture != null) {
 		//
@@ -970,10 +975,14 @@ class BitmapData implements IBitmapDrawable
 
 		if (!readable && Lib.current.stage.context3D != null)
 		{
+			// The texture is drawn with the context it was made in, which another window's
+			// render may have replaced as the current one
+			var context3D = __texture != null ? __texture.__context : Lib.current.stage.context3D;
+			var contextStage = context3D.__stage.__beginContext();
+
 			if (__textureContext == null)
 			{
-				// TODO: Some way to select current GL context for renderer?
-				__textureContext = Application.current.window.context;
+				__textureContext = context3D.__context;
 			}
 
 			if (colorTransform != null)
@@ -1012,6 +1021,9 @@ class BitmapData implements IBitmapDrawable
 				__renderer.__popMaskRect();
 				Matrix.__pool.release(clipMatrix);
 			}
+
+			__dropOtherTextures();
+			Stage.__endContext(contextStage);
 		}
 		else
 		{
@@ -1054,7 +1066,9 @@ class BitmapData implements IBitmapDrawable
 			}
 
 			#if (js && html5)
+			#if lime
 			ImageCanvasUtil.convertToCanvas(image);
+			#end
 			var renderer = new CanvasRenderer(image.buffer.__srcContext);
 			#else
 			var renderer = new CairoRenderer(new Cairo(getSurface()));
@@ -1388,12 +1402,16 @@ class BitmapData implements IBitmapDrawable
 	**/
 	public static function fromCanvas(canvas:CanvasElement, transparent:Bool = true):BitmapData
 	{
+		#if lime
 		if (canvas == null) return null;
 
 		var bitmapData = new BitmapData(0, 0, transparent, 0);
 		bitmapData.__fromImage(Image.fromCanvas(canvas));
 		bitmapData.image.transparent = transparent;
 		return bitmapData;
+		#else
+		return null;
+		#end
 	}
 	#end
 
@@ -2365,7 +2383,18 @@ class BitmapData implements IBitmapDrawable
 	{
 		if (!__isValid) return null;
 
-		if (__texture == null || __textureContext != context.__context)
+		if (image == null
+			&& __texture != null
+			&& __textureContext != context.__context
+			&& __indexOfOtherTexture(context.__context) == -1)
+		{
+			// With no image left to upload, as once a bitmap that is not readable has
+			// uploaded it, the texture made for another window is drawn, which works as
+			// Lime shares textures between windows
+			return __texture;
+		}
+
+		if ((__texture == null || __textureContext != context.__context) && !__swapTexture(context.__context))
 		{
 			__textureContext = context.__context;
 			__texture = context.createRectangleTexture(width, height, BGRA, false);
@@ -2523,6 +2552,10 @@ class BitmapData implements IBitmapDrawable
 			secondAlphaThreshold:Int = 1):Bool
 	{
 		if (!readable) return false;
+
+		// With a threshold of 0, fully transparent pixels don't hit. Programs pass it for "any pixel that is visible"
+		if (firstAlphaThreshold < 1) firstAlphaThreshold = 1;
+		if (secondAlphaThreshold < 1) secondAlphaThreshold = 1;
 
 		if ((secondObject is Bitmap))
 		{
@@ -3243,7 +3276,7 @@ class BitmapData implements IBitmapDrawable
 
 	@:noCompletion private function __applyAlpha(alpha:ByteArray):Void
 	{
-		#if (js && html5)
+		#if (js && html5 && lime)
 		ImageCanvasUtil.convertToCanvas(image);
 		ImageCanvasUtil.createImageData(image);
 		#end
@@ -3332,13 +3365,11 @@ class BitmapData implements IBitmapDrawable
 			color = 0;
 		}
 
-		if (allowFramebuffer
-			&& __texture != null
-			&& __texture.__glFramebuffer != null
-			&& Lib.current.stage.__renderer.__type == OPENGL)
+		if (allowFramebuffer && __texture != null && __texture.__glFramebuffer != null)
 		{
-			var renderer:OpenGLRenderer = cast Lib.current.stage.__renderer;
-			var context = renderer.__context3D;
+			// The framebuffer belongs to the context the texture was made in
+			var context = __texture.__context;
+			var contextStage = context.__stage.__beginContext();
 			var color:ARGB = (color : ARGB);
 			var useScissor = !this.rect.equals(rect);
 
@@ -3383,6 +3414,9 @@ class BitmapData implements IBitmapDrawable
 			{
 				context.setRenderToBackBuffer();
 			}
+
+			__dropOtherTextures();
+			Stage.__endContext(contextStage);
 		}
 		else if (readable)
 		{
@@ -3572,9 +3606,64 @@ class BitmapData implements IBitmapDrawable
 
 	@:noCompletion private function __sync():Void
 	{
-		#if (js && html5)
+		#if (js && html5 && lime)
 		ImageCanvasUtil.sync(image, false);
 		#end
+	}
+
+	@:noCompletion private function __dropOtherTextures():Void
+	{
+		// Drawn on the GPU, only the current texture holds the bitmap now, and other
+		// windows draw it too once there is no image to upload
+		if (image == null)
+		{
+			__otherTextures = null;
+			__otherTextureVersions = null;
+		}
+	}
+
+	@:noCompletion private function __indexOfOtherTexture(context:#if lime RenderContext #else Dynamic #end):Int
+	{
+		if (__otherTextures != null)
+		{
+			for (i in 0...__otherTextures.length)
+			{
+				if (__otherTextures[i].__context.__context == context) return i;
+			}
+		}
+
+		return -1;
+	}
+
+	@:noCompletion private function __swapTexture(context:#if lime RenderContext #else Dynamic #end):Bool
+	{
+		// A bitmap drawn in more than one window keeps a texture for each window's context,
+		// rather than making and uploading a new one each time it changes windows
+		var index = __indexOfOtherTexture(context);
+
+		if (__texture != null)
+		{
+			if (__otherTextures == null)
+			{
+				__otherTextures = [];
+				__otherTextureVersions = [];
+			}
+
+			__otherTextures.push(__texture);
+			__otherTextureVersions.push(__textureVersion);
+		}
+
+		if (index == -1)
+		{
+			return false;
+		}
+
+		__texture = __otherTextures[index];
+		__textureVersion = __otherTextureVersions[index];
+		__textureContext = context;
+		__otherTextures.splice(index, 1);
+		__otherTextureVersions.splice(index, 1);
+		return true;
 	}
 
 	@:noCompletion private function __update(transformOnly:Bool, updateChildren:Bool):Void
